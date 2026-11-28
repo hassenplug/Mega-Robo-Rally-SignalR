@@ -57,7 +57,7 @@ for (int i = 0; i < args.Length; i++)
     }
 }
 
-string[] experiments = ["status", "heading-hold", "odom-frame", "pose-heading", "odometry", "hand-rotate", "turn-rate", "turn-to", "abs-turn", "speed", "moves", "loop"];
+string[] experiments = ["status", "heading-hold", "odom-frame", "pose-heading", "odometry", "hand-rotate", "turn-rate", "turn-to", "abs-turn", "speed", "moves", "loop", "abs-loop", "along-loop"];
 if (robotArg == null || experiment == null || !experiments.Contains(experiment))
 {
     PrintHelp();
@@ -131,6 +131,8 @@ try
         case "speed": await SpeedExp(); break;
         case "moves": await MovesExp(); break;
         case "loop": await LoopExp(); break;
+        case "abs-loop": await AbsLoopExp(false); break;
+        case "along-loop": await AbsLoopExp(true); break;
     }
 }
 catch (OperationCanceledException ex)
@@ -350,6 +352,51 @@ async Task LoopExp()
     MeasureFinal("Error from the start square");
 }
 
+// The same 16 moves as `loop`, sent the way the game sends them since Phase 2: every move and turn
+// aims at an absolute target via MRR.Contracts MovePlanner (the game's own code), at --speed and
+// --turn-rate. Prints the odometry gap to the target after each one.
+async Task AbsLoopExp(bool alongOnly)
+{
+    Pause("Mark the start square and facing. Needs a 3 x 3 square area ahead and to the right. Enter when ready");
+    double? tx = null, ty = null, th = null;
+
+    async Task AbsMove(int squares, int moveDegrees)
+    {
+        var now = await robot.GetPoseAsync();
+        double facing = th ?? MRR.MovePlanner.NormalizeHeading(now.Heading);
+        th = facing;
+        var plan = alongOnly
+            ? MRR.MovePlanner.PlanMoveAlong(tx, ty, facing, now.X, now.Y, squares, moveDegrees)
+            : MRR.MovePlanner.PlanMove(tx, ty, facing, now.X, now.Y, now.Heading, squares, moveDegrees);
+        tx = plan.TargetX; ty = plan.TargetY;
+        var after = await Drive(plan.DistanceMm, plan.Angle, speed, 0, $"{squares} sq at {moveDegrees}: {plan.DistanceMm:F1} mm @ {plan.Angle:F1}");
+        Report(after);
+    }
+
+    async Task AbsTurn(int degrees)
+    {
+        var now = await robot.GetPoseAsync();
+        var plan = MRR.MovePlanner.PlanTurn(th, now.Heading, degrees);
+        th = plan.NewTarget;
+        var after = await Motion($"turn {degrees}: turn_for {plan.Angle:F1}",
+            new { cmd_id = "turn_for", angle = plan.Angle, turn_rate = turnRate, stacking_type = 0 });
+        Report(after);
+    }
+
+    void Report(Pose p) => Console.WriteLine(
+        $"  gap to target: x {p.X - tx,5:F1} y {p.Y - ty,5:F1} mm, heading {MRR.MovePlanner.WrapDegrees(p.Heading - (th ?? 0)),5:F1}");
+
+    await SetPose(0, 0);
+    for (int side = 0; side < 4; side++)
+    {
+        await AbsMove(2, 0);
+        await AbsTurn(90);
+        if (side % 2 == 0) { await AbsMove(1, 0); await AbsMove(1, 180); }
+        else { await AbsMove(1, 90); await AbsMove(1, 270); }
+    }
+    MeasureFinal("Error from the start square");
+}
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 async Task Calibrate()
@@ -375,7 +422,7 @@ async Task SetPose(int x, int y)
 Task<Pose> Square(int count, int angle) =>
     Drive(count * MmPerSquare, angle, speed, 0, $"{count} square(s) at {angle}");
 
-Task<Pose> Drive(int mm, int angle, int driveSpeed, int finalHeading, string label) =>
+Task<Pose> Drive(double mm, double angle, int driveSpeed, int finalHeading, string label) =>
     Motion(label, new
     {
         cmd_id = "drive_for",
@@ -481,7 +528,9 @@ static void PrintHelp()
           speed         [7] --reps (10) x 75 mm at 200, 120, 80
           moves         Phase 0 step 2: forward 1, forward 3, strafe right 1, turn +90, u-turn,
                         each with its reverse, --reps (5) times
-          loop          16 game moves that should end on the start square
+          loop          16 game moves that should end on the start square (old style: 75 mm/square, plain turns)
+          abs-loop      the same 16 moves aimed at absolute targets (MovePlanner.PlanMove; drive angle bent)
+          along-loop    the same 16 moves, distance-only correction at exact angles (PlanMoveAlong)
 
         Options:
           --speed N           drive_speed for game-style moves (default 200, as the game)

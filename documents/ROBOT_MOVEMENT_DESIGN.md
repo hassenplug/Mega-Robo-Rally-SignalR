@@ -1,6 +1,6 @@
 # Robot Movement Accuracy — Plan
 
-**Status (2026-11-28): Phase 0 partly measured on AIM-04 and AIM-07; speed/turn-rate change and Phase 1 heading hold built, not yet played.** Written from reading the code; no robot was run. Everything under "What could not be verified" has to be settled on the board before the later phases are built.
+**Status (2026-11-28): Phase 0 partly measured on AIM-04 and AIM-07; speed/turn-rate change, Phase 1 heading hold built, not yet played; Phase 2 absolute moves tried on the board and taken back out.** Written from reading the code; no robot was run. Everything under "What could not be verified" has to be settled on the board before the later phases are built.
 
 ## The problem
 
@@ -64,6 +64,30 @@ showed `final_heading` is ignored (#1) and `turn_to` can't refine sub-2° errors
 **Done when:** over the 16-move loop, heading error at the end is within 3° (a proposed target; confirm it).
 
 ### Phase 2 — Absolute-target moves (layer 2)
+
+**Tried 2026-11-28 and taken back out of the game.** `MovePlanner.PlanMove` (in `MRR.Contracts`, still there with
+tests) aimed every move at the destination square's center, bending the drive angle to take out sideways error. On
+AIM-07's 16-move loop (`MoveTest abs-loop`, speed 120, turn rate 180) odometry said it ended 1.0 mm right and
+0.4 mm short, but photos showed it **~15–25 mm right, on the edge of the square** (estimated from a photo). The
+plain loop at exact angles (`MoveTest loop`, same speeds) ended on the mark, with odometry saying 2.4 mm right,
+2.0 mm short. Likely cause: drives at in-between angles (2.3°, 177°, 88.3° …) move by wheel slip, which odometry
+does not see, so the correction chased readings that were wrong. One run each. During the abs-loop, moves also
+overshot by +1 rising to +5 mm (battery 66%). `MoveAndWaitAsync` is back to the committed version (75 mm per square,
+`set_pose` per move); turns still use Phase 1 via `MovePlanner.PlanTurn`.
+
+**Next candidate, not yet run on a robot:** `MovePlanner.PlanMoveAlong`: correct only along the move, always at the
+exact 0/90/180/270 angle, at 76.2 mm per square; sideways gaps wait for a move along that axis. Test with
+`MoveTest along-loop` and a photo before it goes into the game. **First runs 2026-11-28, AIM-07, 4 loops (battery
+63→61%):** odometry put the end 1.4–7.3 mm behind the start (the last move along that axis overshoots and nothing
+after it corrects that axis), within 3.5 mm sideways, heading within 1.2°. Moves overshot 1.4–2.8 mm on average
+per loop (max 5.1) by odometry, more than the 0.3 mm in #7. No tape measurements were typed. **Photos from behind** (after runs 2, 3, 4, plus one of
+the centered start before run 3) show the robot visibly off the start disc sideways each time, roughly 10–20 mm
+by eye, and not always the same way: left after run 2, right after run 3, left after run 4. Odometry reported
+0.1 mm, 1.9 mm left and 3.5 mm left, so it missed these sideways errors even at exact drive angles. `PlanMoveAlong`
+never changes sideways motion, so this is probably the robot's own sideways error (heading wobble while driving,
+the center shifting in turns), not the correction. A fair comparison needs repeated plain `loop` runs; the one
+plain run so far ended on the mark. **Not put into the game.** Lesson: **odometry is not trustworthy enough to
+correct a few mm sideways**; that is the camera's job (Phase 3).
 
 1. Fix the odometry frame, which `preHeading = 0` currently papers over (see unknown 2).
 2. Track expected pose per robot. Set the `drive_for` distance to the *remaining* distance to the destination square's center, not `squares × 75`. Drop the "1 mm short" hack once the stop is accurate.

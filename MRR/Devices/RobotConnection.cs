@@ -572,13 +572,9 @@ namespace MRR.Devices
         // heading (this + the turn), so a turn's overshoot is taken out of the next one instead of
         // adding up: measured on the board, heading stayed within ~2 degrees over many turns, against
         // ~0.75 degrees of overshoot gained per turn before. A new connection starts at null because
-        // ConnectAsync re-calibrates the IMU.
+        // ConnectAsync re-calibrates the IMU. The math is MovePlanner.PlanTurn (MRR.Contracts); a gap over
+        // MovePlanner.MaxHeadingCorrection means the robot was moved by hand, and re-anchors instead.
         private double? _targetHeading;
-
-        // A correction bigger than this means the robot was moved by hand (respawned, re-placed by the
-        // GM) rather than drifted: motors were measured at <= ~2 degrees per turn and <= ~1.4 per drive.
-        // Then the robot's current heading becomes the new reference instead of being "corrected".
-        private const double MaxHeadingCorrection = 10.0;
 
         public async Task TurnAndWaitAsync(int direction)
         {
@@ -588,9 +584,9 @@ namespace MRR.Devices
             var pre = await GetStatusAsync();
             if (pre.Robot.Battery > 0) // 0 = the empty status GetStatusAsync returns with no socket
             {
-                var plan = PlanHeadingTurn(_targetHeading, pre.Robot.Heading, nominal);
+                var plan = MovePlanner.PlanTurn(_targetHeading, pre.Robot.Heading, nominal);
                 if (plan.Reanchored && _targetHeading != null)
-                    Console.WriteLine($"[{RobotID}] heading {pre.Robot.Heading:F1} is more than {MaxHeadingCorrection} from target {_targetHeading:F1}; re-anchoring (moved by hand?)");
+                    Console.WriteLine($"[{RobotID}] heading {pre.Robot.Heading:F1} is more than {MovePlanner.MaxHeadingCorrection} from target {_targetHeading:F1}; re-anchoring (moved by hand?)");
                 angle = plan.Angle;
                 _targetHeading = plan.NewTarget;
             }
@@ -605,26 +601,6 @@ namespace MRR.Devices
             var post = await WaitForStopAsync();
             SaveBattery(post.Robot.Battery);
         }
-
-        /// <summary>
-        /// The turn_for angle for a turn of <paramref name="nominal"/> degrees that also takes out the
-        /// gap between the robot's IMU <paramref name="heading"/> and the heading it should have
-        /// (<paramref name="target"/>, null if none yet). Keeps the nominal direction (a U-turn stays a
-        /// U-turn the same way round). A gap over <see cref="MaxHeadingCorrection"/> is not corrected:
-        /// the current heading becomes the reference (Reanchored). NewTarget is in 0..360.
-        /// </summary>
-        public static (double Angle, double NewTarget, bool Reanchored) PlanHeadingTurn(double? target, double heading, double nominal)
-        {
-            double correction = target is double t ? WrapDegrees(t - heading) : 0;
-            bool reanchored = target == null || Math.Abs(correction) > MaxHeadingCorrection;
-            if (reanchored) correction = 0;
-            double angle = Math.Round(nominal + correction, 1);
-            double newTarget = ((heading + angle) % 360 + 360) % 360;
-            return (angle, newTarget, reanchored);
-        }
-
-        /// <summary>Wraps an angle difference into -180..180 degrees.</summary>
-        private static double WrapDegrees(double degrees) => ((degrees % 360) + 540) % 360 - 180;
 
         /// <summary>
         /// Records the robot's battery (ws_status robot.battery) in RobotBases.BatteryStatus --
