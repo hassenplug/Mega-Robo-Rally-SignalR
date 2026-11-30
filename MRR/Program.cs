@@ -43,6 +43,13 @@ var app = builder.Build();
 // against the working directory (/srv/mrr/game under systemd).
 GridAlignmentAgent.ImageDirectory =
     app.Configuration["GridAlignment:ImageDirectory"] ?? GridAlignmentAgent.ImageDirectory;
+MRR.Devices.PhaseFrames.Enabled = app.Configuration.GetValue("GridAlignment:CapturePhaseFrames", false);
+MRR.Devices.PhaseFrames.ImageDirectory =
+    app.Configuration["GridAlignment:PhaseImageDirectory"] ?? MRR.Devices.PhaseFrames.ImageDirectory;
+MRR.Devices.PhaseCorrection.Enabled = app.Configuration.GetValue("GridAlignment:PhaseCorrection", false);
+MRR.Devices.CameraCalibration.FilePath =
+    app.Configuration["GridAlignment:CameraCalibrationFile"] ?? MRR.Devices.CameraCalibration.FilePath;
+MRR.Devices.CameraCalibration.Load();
 
 // Force GameController singleton construction at startup so LoadCurrentGame
 // runs immediately (connects to robots, reloads game data).
@@ -113,6 +120,30 @@ app.MapGet("/api/settings/robot-screen", (bool enabled, GameController gameContr
     GameController.UseRobotScreen = enabled;
     Console.WriteLine($"UseRobotScreen set to {enabled}");
     return Results.Ok(new { UseRobotScreen = enabled });
+});
+
+// Correction once per phase from the end-of-phase frames (MRR.Devices.PhaseCorrection; the GM
+// menu's "Align" button). Without ?enabled it just reports the current setting.
+app.MapGet("/api/settings/phase-correction", (bool? enabled) =>
+{
+    if (enabled is bool on)
+    {
+        MRR.Devices.PhaseCorrection.Enabled = on;
+        Console.WriteLine($"PhaseCorrection set to {on}");
+    }
+    return Results.Ok(new { phaseCorrection = MRR.Devices.PhaseCorrection.Enabled, capturePhaseFrames = MRR.Devices.PhaseFrames.Enabled });
+});
+
+// One camera frame from every robot at the end of each phase (MRR.Devices.PhaseFrames).
+// Without ?enabled it just reports the current setting.
+app.MapGet("/api/settings/phase-frames", (bool? enabled) =>
+{
+    if (enabled is bool on)
+    {
+        MRR.Devices.PhaseFrames.Enabled = on;
+        Console.WriteLine($"CapturePhaseFrames set to {on}");
+    }
+    return Results.Ok(new { capturePhaseFrames = MRR.Devices.PhaseFrames.Enabled, directory = MRR.Devices.PhaseFrames.ImageDirectory });
 });
 
 // Liveness probe for mrr-health.service. Deliberately cheap and side-effect free:
@@ -398,6 +429,75 @@ app.MapGet("/api/robot/alignthis/{robotId:int}", async (int robotId, DataService
     var result = await robot.AlignAsync();
     return Results.Ok(result);
 });
+
+// One camera frame analyzed without moving the robot: what alignment sees and would do. For
+// calibrating TargetPlusHeightNorm with a hand-centered robot (ROBOT_MOVEMENT_DESIGN.md Phase 3).
+app.MapGet("/api/robot/look/{robotId:int}", async (int robotId, DataService dataService, GameController gameController) =>
+{
+    var robot = dataService.AllPlayers.GetPlayer(robotId);
+    if (robot == null)
+        return Results.NotFound(new { error = $"Robot {robotId} not found" });
+    if (!robot.isConnected)
+    {
+        gameController.ConnectToRobot(robotId);
+        robot = dataService.AllPlayers.GetPlayer(robotId);
+    }
+    if (robot == null || !robot.isConnected)
+        return Results.Problem($"Could not connect to robot {robotId}");
+
+    var (analysis, plausible, planned, seams) = await robot.LookAsync();
+    var offset = MRR.Devices.CameraCalibration.Get(robot.Connection?.Hostname);
+    // Positions come from the database: AllPlayers only holds the robot connections.
+    var states = dataService.GetPlayerStatesFromDB();
+    var state = states.FirstOrDefault(s => s.ID == robotId);
+    return Results.Ok(new
+    {
+        analysis,
+        plausible,
+        planned,
+        targetPlusHeightNorm = GridAlignmentAgent.TargetPlusHeightNorm,
+        seams,
+        calibration = offset,
+        // What the once-per-phase correction would do with this frame (not done here).
+        phaseCorrection = MRR.Devices.PhaseCorrection.PlanFor(seams, offset,
+            state != null && MRR.Devices.PhaseFrames.RobotAhead(state, states)),
+        onBoard = state?.IsOnBoard == true,
+    });
+});
+
+// Camera calibration for one robot (MRR.Devices.CameraCalibration). Place the robot by hand
+// squarely in the middle of a plain tile, with nothing in front of it, first. Takes three frames
+// and stores the average seam heading and sideways reading as that robot's camera offset.
+app.MapGet("/api/robot/calibrate/{robotId:int}", async (int robotId, DataService dataService, GameController gameController) =>
+{
+    var robot = dataService.AllPlayers.GetPlayer(robotId);
+    if (robot == null)
+        return Results.NotFound(new { error = $"Robot {robotId} not found" });
+    if (!robot.isConnected)
+    {
+        gameController.ConnectToRobot(robotId);
+        robot = dataService.AllPlayers.GetPlayer(robotId);
+    }
+    var connection = robot?.Connection;
+    if (robot == null || !robot.isConnected || connection == null || string.IsNullOrEmpty(connection.Hostname))
+        return Results.Problem($"Could not connect to robot {robotId}");
+
+    var readings = new List<SeamAnalysis>();
+    for (int i = 0; i < 3; i++)
+    {
+        var bytes = await connection.GetCameraImageAsync(3000);
+        readings.Add(bytes == null ? SeamAnalysis.None : SeamDetector.Analyze(GridAlignmentAgent.ExtractImageBytes(bytes)));
+    }
+    var (offset, reason) = MRR.Devices.CameraCalibration.FromReadings(readings, DateTime.Now);
+    if (offset == null)
+        return Results.BadRequest(new { error = reason, readings });
+    MRR.Devices.CameraCalibration.Set(connection.Hostname, offset);
+    Console.WriteLine($"[camera calibration] {connection.Hostname}: heading {offset.YawDeg:+0.00;-0.00}°, sideways {offset.SideMm:+0.0;-0.0} mm");
+    return Results.Ok(new { hostname = connection.Hostname, offset, readings });
+});
+
+// Every robot's stored camera offset, by hostname.
+app.MapGet("/api/robot/calibration", () => Results.Ok(MRR.Devices.CameraCalibration.All));
 
 // The marked-up image named by an align result's imageFile, for align.html. Only bare
 // "*_pluses.jpg" names inside GridAlignmentAgent.ImageDirectory -- no paths.

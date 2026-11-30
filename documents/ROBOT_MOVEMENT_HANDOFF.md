@@ -43,9 +43,9 @@ No git? Copy just the two `documents/ROBOT_MOVEMENT_*.md` files with `scp`; the 
 |---|---|---|
 | 0 | **Measure.** No error data exists. Standalone experiments, then in-game per-command logging | **In progress:** `MRR.Tools.MoveTest` built 2026-11-28, not yet run on a robot |
 | 0+ | **Applied 2026-11-28 by owner's decision, before the tape check:** game `drive_speed` 200 → 120 and `turn_rate` 200 → 180 in `RobotConnection.MoveAsync` / `TurnAsync`, from Phase 0 #6 and #7 | built, not deployed or played |
-| 1 | IMU heading hold: each turn aims at an absolute heading (`PlanHeadingTurn`); `final_heading` and `turn_to` ruled out by Phase 0 | **built 2026-11-28, tests pass, not deployed or played** |
+| 1 | IMU heading hold: each turn aims at an absolute heading (`MovePlanner.PlanTurn`); `final_heading` and `turn_to` ruled out by Phase 0 | **played 2026-11-28: heading within ~3° (90%) all game** |
 | 2 | Absolute-target moves | **`PlanMove` (bent angles) tried 2026-11-28: odometry missed ~15–25 mm of real sideways error; taken out of the game.** `PlanMoveAlong` (distance only, exact angles) built, to test with `MoveTest along-loop` |
-| 3 | Bounded camera alignment at the end of a move, with a sanity limit; re-zero odometry when it succeeds | not started |
+| 3 | Camera correction once per phase from the tile seams (`SeamDetector`, `PhaseFrames`, `PhaseCorrection`, `CameraCalibration`); GM **Align** (off by default), **Calibrate**/**Look** on `align.html`; the per-move two-corner version was removed | **built 2026-11-29; game 2026-11-29 ran it with Align off (measuring only; players never waited); on-board/robot-ahead bug fixed after it, needs a redeploy**; next: redeploy, calibrate each robot twice, a game with **Align** on, review `phase-log.csv` |
 | 4 | Streaming `drive_with_vector` control during a drive | only if 1–3 leave a gap |
 
 ## Code map

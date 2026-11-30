@@ -100,6 +100,10 @@ namespace MRR
             // Staying alive removes the gap: GameController.ProcessDbCommand always finds this
             // instance non-null while it waits, so a completion lands directly on the same
             // in-memory CommandItem this loop is already polling -- no recreation, no race.
+            // The previous turn's end-of-phase capture (and any corrections) runs in the background
+            // while the players program; make sure it has finished before any robot moves.
+            PhaseFrames.WaitForPending();
+
             while (!_aborted && MarkCommandsReady() > 0)
             {
                 var active = GetActiveCommandList();
@@ -135,8 +139,18 @@ namespace MRR
             }
 
             if (_aborted) AbandonTurn();
+            else if (_lastPhase > 0)
+            {
+                // The turn's commands have run out: the end of its last phase. Captured in the
+                // background while the players program; the next turn waits for it (above).
+                PhaseFrames.Start(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, _dataService.Turn, _lastPhase);
+                _lastPhase = 0;
+            }
             return false;
         }
+
+        /// <summary>Phase of the last PhaseStart run, for the end-of-turn PhaseFrames capture.</summary>
+        private int _lastPhase;
 
         /// <summary>
         /// Retires whatever never ran, so the turn cannot resume on the next pass or after a
@@ -437,6 +451,16 @@ namespace MRR
 
                 case 3: // DB
                     //LogCommand(onecommand, "Database Command ");
+                    // Start of phase N = end of phase N-1: every earlier batch has finished, so all
+                    // robots are stopped. One camera frame each, and any corrections (PhaseFrames,
+                    // PhaseCorrection; both off unless set). Normally already started during the
+                    // "Run Phase" prompt (User Input below); this waits for it before anything moves.
+                    if (onecommand.CommandType == SquareAction.PhaseStart)
+                    {
+                        _lastPhase = onecommand.Phase;
+                        if (onecommand.Phase > 1)
+                            PhaseFrames.Finish(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, onecommand.Turn, onecommand.Phase - 1);
+                    }
                     // Fire-and-forget LED/sound effect; Play() returns immediately and ignores
                     // commands with no effect or a robot that isn't connected.
                     if (robot != null) RobotEffects.Play(robot, onecommand);
@@ -448,6 +472,13 @@ namespace MRR
                     var robotPlayer = _dataService.AllPlayers.GetPlayer(p => p.ID == onecommand.RobotID);
                     if (onecommand.StatusID < 4)
                     {
+                        // Phase N's "Run Phase" prompt (its PhaseStart is still to come): all robots
+                        // stay stopped until the player taps, so take the end-of-phase N-1 frames now
+                        // and the player doesn't wait for them. PhaseStart waits for the result.
+                        if (onecommand.Phase > 1 && _commandList.Any(c => c.CommandType == SquareAction.PhaseStart
+                                && c.Phase == onecommand.Phase && c.StatusID == 1))
+                            PhaseFrames.Start(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, onecommand.Turn, onecommand.Phase - 1);
+
                         LogCommand(onecommand, "User Input       ");
 
                         if (robotPlayer != null)

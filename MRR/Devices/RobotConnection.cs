@@ -567,6 +567,39 @@ namespace MRR.Devices
             int correctionAngle = (int)post.Robot.DirToOrigin - preHeading;
         }
 
+        /// <summary>
+        /// Sets the heading-hold reference to the robot's current heading plus clockwiseCorrectionDeg:
+        /// the heading the board says it should have (PhaseCorrection, from the camera). Its next turn
+        /// then takes the error out, with no extra motion now. False without a status reading.
+        /// </summary>
+        public async Task<bool> SetHeadingFromBoardAsync(double clockwiseCorrectionDeg)
+        {
+            var now = await GetStatusAsync();
+            if (now.Robot.Battery <= 0) return false;   // the empty status: no socket
+            _targetHeading = MovePlanner.NormalizeHeading(now.Robot.Heading + clockwiseCorrectionDeg);
+            return true;
+        }
+
+        /// <summary>
+        /// A straight sideways drive of |mm| (positive = right) for PhaseCorrection. Waits at most
+        /// `timeout` for the robot to stop, then stops it, so the next phase never starts with the
+        /// robot still moving. False if it had to be stopped.
+        /// </summary>
+        public async Task<bool> NudgeSidewaysAsync(int mm, int speed, TimeSpan timeout)
+        {
+            if (mm == 0) return true;   // drive_for with distance 0 drives without stopping
+            await MoveAsync(Math.Abs(mm), mm > 0 ? 90 : 270, 0, speed);
+            var deadline = DateTime.UtcNow + timeout;
+            await Task.Delay(50);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (!(await GetStatusAsync()).Robot.isMoving) return true;
+                await Task.Delay(50);
+            }
+            await StopAsync();
+            return false;
+        }
+
         // Heading hold (ROBOT_MOVEMENT_DESIGN.md Phase 1). The IMU heading this robot should have after
         // its last turn, or null until its first turn on this connection. Each turn aims at an absolute
         // heading (this + the turn), so a turn's overshoot is taken out of the next one instead of
@@ -836,10 +869,13 @@ namespace MRR.Devices
         public Task<PlusAnalysis> AlignAsync(int maxIterations = 10) =>
             GridAlignmentAgent.AlignAsync(this, maxIterations);
 
+        public Task<(PlusAnalysis Analysis, bool Plausible, AlignmentMove Planned, SeamAnalysis Seams)> LookAsync() =>
+            GridAlignmentAgent.LookAsync(this);
+
         // Connect to the robot's ws_img channel and receive one image frame.
         // Per AIM API: send 0x01 to start streaming; first frame arrives ~300 ms later.
         // Returns raw JPEG bytes or null on failure/timeout.
-        public async Task<byte[]?> GetCameraImageAsync(int timeoutMs = 5000)
+        public async Task<byte[]?> GetCameraImageAsync(int timeoutMs = 5000, bool saveCopy = true)
         {
             if (string.IsNullOrEmpty(Hostname)) return null;
             using var ws = new ClientWebSocket();
@@ -884,7 +920,7 @@ namespace MRR.Devices
                 foreach (var seg in segments) { seg.CopyTo(combined, pos); pos += seg.Length; }
 
                 Console.WriteLine($"[ws_img] {Hostname}: {total} bytes, first={BitConverter.ToString(combined[..Math.Min(4, total)])}");
-                SaveAlignImage(combined);
+                if (saveCopy) SaveAlignImage(combined);
                 return combined;
             }
             catch (Exception ex)

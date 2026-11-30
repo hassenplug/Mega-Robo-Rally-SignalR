@@ -1,6 +1,6 @@
 # Robot Movement Accuracy — Plan
 
-**Status (2026-11-28): Phase 0 partly measured on AIM-04 and AIM-07; speed/turn-rate change, Phase 1 heading hold built, not yet played; Phase 2 absolute moves tried on the board and taken back out.** Written from reading the code; no robot was run. Everything under "What could not be verified" has to be settled on the board before the later phases are built.
+**Status (2026-11-29): Phase 0 partly measured on AIM-04 and AIM-07; speed/turn-rate change, Phase 1 heading hold played 2026-11-28 (heading within ~3°); Phase 2 absolute moves tried on the board and taken back out; Phase 3 became "Correction once per phase" (seams, built 2026-11-29, off by default), not yet run on a robot.** The plan was first written from reading the code; Phase 0 and the game review below are measurements on the board.
 
 ## The problem
 
@@ -96,6 +96,13 @@ correct a few mm sideways**; that is the camera's job (Phase 3).
 
 ### Phase 3 — Camera anchor in the game path (layer 3)
 
+**Replaced 2026-11-29 by "Correction once per phase" (below): the seams, not the two corners, and once per
+phase, not after every move.** The first version (2026-11-28) gave the two-corner detector a local dark threshold
+and a perspective check (`IsPlausible`, still used by manual alignment) and added `AlignAfterMoves`, a bounded
+alignment after every game move. The game review showed that detector can read only 9% of game positions, at
+1–2 s of camera time per check, so `AlignAfterMoves` was removed before it was ever switched on. The list below is
+the original plan, kept for the record.
+
 Only after Phases 1–2, since they decide how much is left for the camera to fix.
 
 1. Call a **bounded** `AlignAsync` (at most 2 iterations) at the end of a move, when the robot is facing a front line it can see. Skip for reverse moves and whenever `!Found`; that is already non-fatal.
@@ -142,6 +149,141 @@ so far: treat these as first readings, not error rates.
 **Applied 2026-11-28 (owner's decision, before a tape check):** the game's `drive_speed` is now 120 (was 200) and
 `turn_rate` 180 (was 200), in `RobotConnection.MoveAsync` and `TurnAsync`. If the tape check later shows the odometry
 misleads, revisit both.
+
+## Game review, 2026-11-28 (24 turns, 6 robots)
+
+The first game with drive speed 120, turn rate 180 and Phase 1 heading hold; camera alignment was off. `PhaseFrames`
+saved one frame per robot at the end of every phase: 700 frames in `/home/mrr/images/phase/` (20 missing: all six
+robots at T15 P3, T16 P3 and T17 P4, plus 2 single frames; cause unknown). The server log is gone: the Pi rebooted
+afterwards and Raspberry Pi OS keeps the journal in RAM only
+(`/usr/lib/systemd/journald.conf.d/40-rpi-volatile-storage.conf`, `Storage=volatile`; no syslog daemon). The
+analysis used scratch scripts that are not in the repo, so the numbers below are the record.
+
+**What the camera can see in a real game** (all 700 frames):
+
+| | Frames |
+|---|---|
+| Two-corner detector (`FindPluses` + `IsPlausible`) usable | 61 (9%) |
+| Seam prototype, heading **and** sideways trustworthy (both seams of the robot's column found, implied camera height 38–53 mm) | 324 (46%) |
+| Seam prototype, vanishing point with seams on both sides but camera height off (heading probably right, sideways not; not validated) | 222 (32%) |
+| No vanishing point, or seams on one side only: mostly another robot or the rail right in front, a dark frame, or off the board | 154 (22%) |
+
+The corners fail because the board is busy (gears, conveyors, flags and pits print dark shapes where the detector
+looks), another robot is often one square ahead, and robots on the edge face the rail. The tile seams are still
+visible in most frames: the tiles are separate pieces with dark gaps. The seam prototype finds the thin dark lines
+running away from the robot (a Hough transform), fits their vanishing point (heading, same scale as
+`GridAlignmentAgent`), and takes sideways position from the slopes of the two seams bounding the robot's column:
+`s = -38.1 (b_L + b_R) / (b_R - b_L)` mm. On the 61 frames both methods could read, the headings agreed within 0.05°
+(median) and 0.4° (90%).
+
+**Where the robots ended up** (seam prototype, 313 frames after dropping runs where a robot did not move, such as
+Trundlebot set aside off the board in turn 23):
+
+| | Median | 90% within | Worst |
+|---|---|---|---|
+| Heading | 1.2° | 3.1° | 4.8° |
+| Sideways | 4.1 mm | 12.4 mm | 29 mm |
+| Forward/back (two-corner detector only, 61 frames, against the uncalibrated `TargetPlusHeightNorm`) | 3.7 mm | 8.8 mm | 11.9 mm |
+
+- No growth within a turn (phases 1–5 alike) and little over the game: sideways 90% figure ~10–12 mm in every
+  quarter of the game; heading median 0.9° in turns 1–6, 1.7° in turns 19–24.
+- 14% of end-of-phase positions were more than 10 mm off sideways, 3% more than a quarter square (19 mm). The three
+  largest that were checked by eye (Hulk T14 P3 +29 mm, Twitch T06 P1 −24 mm, Spinbot T18 P3 −20 mm) look real.
+- Trundlebot read −2.4°, −1.4°, −2.7° and −1.8° in the four quarters of the game, while the other robots averaged
+  near 0: a fixed offset, from its camera mount or its start placement. It needs a per-robot calibration with a
+  hand-squared robot.
+- The seam geometry implies a camera height of ~47 mm and gives about 1.4× the millimetres of the corner method's
+  `LateralScaleMm` = 95 (median of 31 frames). That scale was measured from commanded 2–4 mm nudges, which probably
+  overshoot (as `turn_to`'s small steps do), so its mm readings are low even if its commands work.
+- Picture cost: within a phase the last robot's frame was saved a median 1.3 s (at most 2.3 s) after the first; a
+  phase took ~20 s.
+- Forward/back from the cross seams did not work in the prototype (it picked print stripes and the board's far
+  edge); not usable yet.
+
+**How to navigate, from this game:**
+
+1. Keep drive speed 120, turn rate 180 and Phase 1: heading stayed within ~3° all game, with no build-up.
+2. Don't switch on **Align** after every move: the two-corner detector can act on ~9% of positions, and each check
+   costs 1–2 s of camera time.
+3. Correct sideways **once per phase**, from the picture `PhaseFrames` already takes while every robot is stopped:
+   nudge only robots more than ~8 mm off with a trustworthy measurement, straight sideways (90°/270°), all robots in
+   parallel. This targets the 14% that end more than 10 mm off.
+4. Port the seam method to C# in place of the two-corner detector, with these frames as a regression set. Its
+   vanishing point can also re-anchor the Phase 1 heading to the board once each robot's camera offset is calibrated.
+5. Leave forward/back to distance control until a cross-seam measurement works.
+
+Items 3 and 4 were built on 2026-11-29: see "Correction once per phase" below.
+
+## Correction once per phase (built 2026-11-29; measuring tried in a game, nudges not yet)
+
+Built from the game review's recommendations 3 and 4. **Off by default:** GM menu **Align**,
+`GET /api/settings/phase-correction?enabled=true`, or `GridAlignment:PhaseCorrection` in `appsettings.json`.
+
+- **Measuring: `SeamDetector`** (`MRR/SeamDetector.cs`): C# port of the review's seam prototype, plus two fixes
+  found while porting. The prototype's readings were fragile: under ±1 gray level of noise, 37 of its 324 trusted
+  readings lost trust and 51 of the rest moved more than 2 mm (14 by more than 5). Each line is now refitted to its
+  own seam pixels, and the frame is analyzed twice with the 2×2 averaging grid shifted by one pixel; it is trusted
+  only if both agree within 2.5 mm and 0.5°. Then 1 of 242 readings moved more than 2 mm under noise, none by 5;
+  275 of 700 game frames are trusted. The port matches that prototype on 273 of its 275 trusted frames, within
+  0.08° and 0.9 mm. About 0.2 s per frame on the Pi. In a by-eye check of 24 trusted frames the two-corner method
+  couldn't read, 1 was wrong (another robot directly ahead, with the rail), 2 were doubtful and judged right on
+  closer look.
+- **When:** `PhaseFrames` takes one frame per connected robot with every robot stopped: for the end of phase N−1
+  during phase N's "Run Phase" prompt (so players don't wait), finished before phase N's first move; for the turn's
+  last phase in the background while players program, finished before the next turn's first move. At most ~7 s.
+- **What: `PhaseCorrection.PlanFor`** (`MRR/Devices/PhaseCorrection.cs`): nothing unless the reading is trusted, the
+  robot is on the board and no robot stands in the square it faces. Then, after subtracting the robot's camera
+  offset: sideways under 8 mm, left alone (80% of game positions); 8–20 mm, one straight sideways nudge of 80% of
+  the reading at speed 50, stopped after 2 s at most (20%); over 20 mm, logged and left for the GM (2%, where a
+  misread would do the most harm). A calibrated robot also gets its heading-hold reference set to the heading the
+  board says it should have: no motion now, its next turn takes the error out.
+- **Calibration: `CameraCalibration`** (`MRR/Devices/CameraCalibration.cs`): place a robot by hand squarely in the
+  middle of a plain tile, press **Calibrate** on `align.html` (`GET /api/robot/calibrate/{robotId}`): three frames,
+  at least two trusted and agreeing, averaged, refused if more than 6° or 15 mm off. Stored by hostname in
+  `/home/mrr/images/camera-calibration.json` (outside the deployed app); `GET /api/robot/calibration` lists them.
+  Without a calibration, sideways is still corrected (camera mounts read within ~2 mm of each other in the game) but
+  heading is not, since a turned camera mount would steer the robot crooked.
+- **Record:** every robot, every phase: a line in `/home/mrr/images/phase/phase-log.csv` (reading, offset, plan,
+  what was done) and a `[phase fix]` line in the server log; the frame itself while `CapturePhaseFrames` is on.
+- **Look** on `align.html` now shows the seam reading, the camera offset and what the correction would do, with the
+  seams drawn in cyan on the image.
+- **Tests:** `SeamDetectorTests` (11 game frames in `MRR.Tests/TestData/seams/`), `PhaseCorrectionTests`,
+  `CameraCalibrationTests`.
+
+### Second game, 2026-11-29 (17 turns, Align off)
+
+All six cameras were calibrated, but **Align stayed off**, so nothing was corrected: every log line says
+"measured only". It is a second baseline, and a test of everything except the nudges.
+
+- **A bug, fixed after the game:** `PhaseFrames` took each robot's position and status from `DataService.AllPlayers`,
+  which since the ALLPLAYERS removal holds only connections (every position −1,−1, every status Unknown). So
+  "another robot directly ahead" was never true (0 of 540) and "on the board" always was: with Align on, a robot
+  set aside off the board would have been nudged. Positions and status now come from
+  `DataService.GetPlayerStatesFromDB()`, read once per phase; a robot without a row counts as off the board. Same
+  fix in the Look preview. The deployed build of 2026-11-29 09:54 still has the bug: **redeploy before turning
+  Align on.**
+- **Players never waited for the pictures:** in all 67 phases with a "Run Phase" prompt, the frames were done before
+  the tap, a median 9.6 s before. Capture took 1.7 s median per phase (90% within 2.5 s, max 3.4 s); the slowest
+  camera sets it (four robots answer in ~0.5 s, two often take ~1.6 s). No analysis errors.
+- **Main game (after the last calibrations, 504 readings), trusted 49%:**
+
+  | | Median | 90% within | Worst |
+  |---|---|---|---|
+  | Sideways, calibrated | 5.0 mm | 14.0 mm | 28 mm |
+  | Heading, raw | 1.4° | 2.7° | 4.3° |
+  | Heading, calibrated | 0.7° | 2.2° | 3.6° |
+
+  Sideways is the same as the first game and does not grow over the game (90% figure 13, 16, 11 mm by thirds). The
+  correction would have acted on 24% of readings (8–20 mm) and left 3% (over 20 mm) for the GM. Hammerbot (on base
+  AIM-12598D18) averaged −1.9° and +6 mm calibrated all game: a steady bias of that robot.
+- **Calibration repeatability:** the same placement gives the same numbers, but re-placing by hand moved them:
+  Twitch, Twonky, Spinbot, Hammerbot's base within 0.5° (sideways 1.4–5.1 mm); Smashbot 1.4° and 6.9 mm over five
+  placements; Hulk 2.6° over two. A heading offset that is 2° wrong would steer that robot 2° crooked every turn, so
+  calibrate each robot twice from fresh placements and keep it only if the two agree within ~0.5°.
+
+**Not known yet, to settle on the board:** whether 8–20 mm sideways nudges at speed 50 move what they are asked (the
+gain of 0.8 assumes small drives overshoot, as 2–4 mm alignment nudges did). Redeploy, check the calibrations, then
+play with **Align** on and review `phase-log.csv`.
 
 ## Decisions for the owner (defaults in bold)
 
