@@ -1,6 +1,6 @@
 # Browser Player Station (Pi Zero 2 W + 3–4" Capacitive Touch, USB to the Game Pi)
 
-**Status:** **Not pursued** — the ESP32 station was chosen instead (2026-10-06). Kept for
+**Status:** **Not pursued** — the ESP32 station was chosen instead (2026-10-06), and that was then shelved too: as of 2026-11-30 the players use phones. Kept for
 reference only; nothing ordered, built or tested. Written 2026-10-06.
 **Related:** [ESP32_PLAYER_STATION_DESIGN.md](ESP32_PLAYER_STATION_DESIGN.md) (the
 alternative: no browser, custom firmware), [PHONE_LOGIN_DESIGN.md](PHONE_LOGIN_DESIGN.md),
@@ -12,7 +12,7 @@ alternative: no browser, custom firmware), [PHONE_LOGIN_DESIGN.md](PHONE_LOGIN_D
 
 A dedicated per-seat player station that **runs a web browser** showing the existing phone UI
 (`index.html`), has a **3"–4" capacitive touch display**, and **connects to the main
-controller (the Raspberry Pi 5) over USB**. Six stations replace the six phones.
+controller (the game server, now a Raspberry Pi 4) over USB**. Six stations replace the six phones.
 
 Because the station runs a real browser, it needs **no changes to `MRR/`** and none of the
 custom firmware the ESP32 design needs: SignalR, the seat-number cookie (`mrr_seat`), the setup
@@ -94,7 +94,7 @@ without a link are generic and I did not verify a specific product.
 
 | Item | Notes | Link |
 |---|---|---|
-| Powered USB 3 hub (≥ 6 ports, own supply) | Six stations plus the Pi's other devices will not fit the Pi 5's four ports or its power budget (the ESP32 doc reaches the same conclusion) | — |
+| Powered USB 3 hub (≥ 6 ports, own supply) | Six stations plus the Pi's other devices will not fit the Pi's four ports (the Pi 4 has the same four) or its power budget (the ESP32 doc reaches the same conclusion) | — |
 
 **Roughly:** about **$15** for the Zero plus about **$73** for the display, so over **$90 per
 station before cables, card and case — over $540 for six**. This is a ballpark from two prices I

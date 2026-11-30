@@ -65,9 +65,9 @@ Everything here is already designed in this repo; this table only points at it a
 |---|---|---|
 | 6 × VEX AIM robots + chargers | [CLAUDE.md](../CLAUDE.md) | Battery charge between sessions; spares; cases |
 | Table / 3" tiles / 9" field squares | [TABLE_LAYOUTS.md](TABLE_LAYOUTS.md) | Designed for an 8' round table — a convention table is a different size. Needs a portable layout. **Not measured on a real field.** |
-| Raspberry Pi 5 server | [PROJECT_STATUS.md](../PROJECT_STATUS.md) | Power, SD-card backup, cold-boot-to-ready time |
+| Raspberry Pi 4 server | [PROJECT_STATUS.md](../PROJECT_STATUS.md) | Power, SD-card backup, cold-boot-to-ready time |
 | UniFi Travel Router (game LAN) | [install/NETWORK_SETUP.md](../install/NETWORK_SETUP.md) | **Plan only, not configured.** Convention WiFi is hostile; the game must run with no internet and on its own LAN |
-| Player stations (phones or ESP32) | [ESP32_PLAYER_STATION_DESIGN.md](ESP32_PLAYER_STATION_DESIGN.md) | ESP32 firmware has **never run on a board**; phones need a fallback plan |
+| Player devices (phones) | [PROJECT_STATUS.md](../PROJECT_STATUS.md) | Phones are the player devices; the ESP32 station ([ESP32_PLAYER_STATION_DESIGN.md](ESP32_PLAYER_STATION_DESIGN.md)) is shelved and never ran on a board. Phones need a fallback plan (the MadCon connection failure, see Lessons) |
 | Desk case for screen + router | [ENCLOSURE_KB.md](ENCLOSURE_KB.md) | **Never rendered or printed** |
 | Robot alignment | [grid_alignment_agent.md](../tools/ai_agent/grid_alignment_agent.md) | Correction loop **has never moved a robot** — robots may drift on an unfamiliar surface/lighting |
 | Power strips, tape, spare cables, spare robots | — | Not yet listed |

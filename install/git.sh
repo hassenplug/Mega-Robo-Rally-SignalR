@@ -16,7 +16,7 @@
 #                 auto-login).
 #   --tft-screen  Old Pi 4 + GeeekPi 3.5" SPI touch screen instead: the same kiosk setup, plus
 #                 the display overlay in config.txt. Not for the DSI screen.
-#   --no-screen   No screen: skip the kiosk and auto-login (headless Pi, or a Pi 5 with none).
+#   --no-screen   No screen: skip the kiosk and auto-login (headless Pi, or a Pi with none).
 #   --remote-db   Let other machines connect to MariaDB (comments out bind-address).
 #                 Exposes the database to the whole network - game LAN only. The game itself
 #                 does not need it: appsettings.json connects to 127.0.0.1.

@@ -21,8 +21,8 @@ stable)
 
 ## 1. Goal
 
-Give the Pi, all 6 robots, and the player-facing devices (phones and/or the planned
-[ESP32 stations](../documents/ESP32_PLAYER_STATION_DESIGN.md)) one shared game network, while
+Give the Pi, all 6 robots, and the player-facing devices (phones; the
+[ESP32 stations](../documents/ESP32_PLAYER_STATION_DESIGN.md) are shelved) one shared game network, while
 also getting that network internet access by joining the home WiFi — without merging the
 game devices into the home network's own address space.
 
@@ -42,8 +42,8 @@ Home router (WiFi) ⇠⇢ [UTR wireless uplink]
                      the UTR's own SSID (new, separate network)
                               │
         ┌─────────────────────┼─────────────────────┐
-   Pi (wired, via a          6 robots           phones / ESP32
-   router LAN port)         (WiFi)               stations (WiFi)
+   Pi (wired, via a          6 robots           phones
+   router LAN port)         (WiFi)               (WiFi)
 ```
 
 Wiring the Pi in rather than putting it on WiFi keeps the server off the same 2.4GHz radio
@@ -55,7 +55,7 @@ that every robot and player device is contending for.
    docs (the address, and whether setup is through the UniFi app, are unverified here).
 2. **Set the uplink to the home WiFi.** Give it the home WiFi's password (the uplink), then a
    **new SSID/password** for the downstream network — this is what
-   the Pi, robots, and phones/ESP32 stations join. Use a distinct name (e.g. `MRR-Game`) so
+   the Pi, robots, and phones join. Use a distinct name (e.g. `MRR-Game`) so
    it's obviously not the home network.
 3. **Downstream LAN subnet:** set it to something that won't collide with the home router's
    subnet — e.g. if home is `192.168.1.x`, use a different one (e.g. `192.168.8.x`) for the UTR's LAN side.
@@ -79,9 +79,9 @@ that every robot and player device is contending for.
 
 The UTR is a travel router, marketed for a handful of devices in a hotel room. The old
 TL-WR802N was single-band 2.4GHz; the UTR is dual-band (client limit not found), but the
-robots and ESP32 stations are 2.4GHz-only, so its 2.4GHz radio is still the one that matters.
+robots are 2.4GHz-only (as would the ESP32 stations have been), so its 2.4GHz radio is still the one that matters.
 It is also the radio listed at the lower rate (300 Mbps class) and ~13 dBm. This setup asks the router to simultaneously carry 6 robots and up
-to 6 player devices (phones or ESP32 stations) — a heavier concurrent-client load than its
+to 6 player phones — a heavier concurrent-client load than its
 usual use case. Likely fine for a turn-based game with modest per-message payloads, but **do a dry
 run with every device connected at once before an actual game night**, rather than assuming
 it scales the way the marketing implies.
@@ -101,7 +101,7 @@ options, different tradeoffs:
    `<UTR's home-network IP>:5000` (there is no `mrobopi.local` shortcut across the NAT
    boundary).
 2. **Switch the UTR to a bridge/AP-style mode instead of NAT.** Puts the Pi, robots, and
-   phones/ESP32 stations on the exact same flat network as the rest of the house — any home
+   phones on the exact same flat network as the rest of the house — any home
    device reaches `mrobopi.local` directly, no forwarding needed — but gives up the
    isolation §1–§5 are built around. That matters more than usual here:
    `MRR/appsettings.json`'s Admin API **runs arbitrary SQL**, gated only by a hardcoded API
@@ -116,8 +116,7 @@ options, different tradeoffs:
 
 - Confirm the home router's LAN subnet before picking the downstream subnet in step 3, to
   guarantee no overlap.
-- Decide whether player devices are phones, ESP32 stations, or a mix for the first real test
-  on this network.
+- Player devices are phones (ESP32 stations are shelved); test with all six phones joined to the new network.
 - After first connecting all 6 robots, check (on the GM screen's connect toggles) that `RobotBases.Hostname` resolves on the new subnet.
 - Decide between §6's port-forward vs. bridge approach if home-network access to the Pi is
   wanted, and configure it.

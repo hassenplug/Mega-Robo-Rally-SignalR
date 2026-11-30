@@ -7,7 +7,7 @@ type: project
 Mega Robo Rally (MRR) is a physical/digital hybrid Robo Rally (Renegade edition) game.
 
 **Hardware:**
-- Raspberry Pi 5 — game server
+- Raspberry Pi 4 — game server
 - 6 × VEX AIM robots — physical playing pieces on a printed game board, controlled via WebSocket
 - 6 × phones (browser/SignalR) — player programming UI
 
