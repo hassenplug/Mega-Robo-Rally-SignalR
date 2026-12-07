@@ -581,14 +581,15 @@ namespace MRR.Devices
         }
 
         /// <summary>
-        /// A straight sideways drive of |mm| (positive = right) for PhaseCorrection. Waits at most
-        /// `timeout` for the robot to stop, then stops it, so the next phase never starts with the
-        /// robot still moving. False if it had to be stopped.
+        /// A short straight drive of |mm| for PhaseCorrection: sideways (positive = right) or forward/back
+        /// (positive = forward). Waits at most `timeout` for the robot to stop, then stops it, so the
+        /// next phase never starts with the robot still moving. False if it had to be stopped.
         /// </summary>
-        public async Task<bool> NudgeSidewaysAsync(int mm, int speed, TimeSpan timeout)
+        public async Task<bool> NudgeAsync(int mm, bool sideways, int speed, TimeSpan timeout)
         {
             if (mm == 0) return true;   // drive_for with distance 0 drives without stopping
-            await MoveAsync(Math.Abs(mm), mm > 0 ? 90 : 270, 0, speed);
+            int angle = sideways ? (mm > 0 ? 90 : 270) : (mm > 0 ? 0 : 180);
+            await MoveAsync(Math.Abs(mm), angle, 0, speed);
             var deadline = DateTime.UtcNow + timeout;
             await Task.Delay(50);
             while (DateTime.UtcNow < deadline)

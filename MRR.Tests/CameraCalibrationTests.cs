@@ -27,6 +27,26 @@ public class CameraCalibrationTests
     }
 
     [Fact]
+    public void ForwardReference_IsAveragedWhenTheFramesAgree()
+    {
+        var (offset, note) = CameraCalibration.FromReadings(
+            [Reading(0, 0) with { AheadMm = 102.0 }, Reading(0, 0) with { AheadMm = 103.5 }, Reading(0, 0) with { AheadMm = 103.0 }], DateTime.Now);
+        Assert.Equal(102.8, offset!.AheadMm!.Value, 1);
+        Assert.Equal("ok", note);
+    }
+
+    [Fact]
+    public void ForwardReference_IsLeftOutWhenTheFramesDisagreeOrLackIt()
+    {
+        var (spread, note) = CameraCalibration.FromReadings(
+            [Reading(0, 0) with { AheadMm = 100.0 }, Reading(0, 0) with { AheadMm = 106.0 }], DateTime.Now);
+        Assert.NotNull(spread);                     // heading and sideways still calibrated
+        Assert.Null(spread!.AheadMm);
+        Assert.Contains("forward will not be corrected", note);
+        Assert.Null(CameraCalibration.FromReadings([Reading(0, 0), Reading(0, 0)], DateTime.Now).Offset!.AheadMm);
+    }
+
+    [Fact]
     public void FewerThanTwoTrustedFrames_IsRefused()
     {
         var (offset, reason) = CameraCalibration.FromReadings([Reading(0, 0), Reading(0, 0, false), SeamAnalysis.None], DateTime.Now);
@@ -46,6 +66,32 @@ public class CameraCalibrationTests
     {
         Assert.Null(CameraCalibration.FromReadings([Reading(0, 20), Reading(0, 20)], DateTime.Now).Offset);
         Assert.Null(CameraCalibration.FromReadings([Reading(8, 0), Reading(8, 0)], DateTime.Now).Offset);
+    }
+
+    // A file written before forward references existed (2026-11-29) still loads, without one.
+    [Fact]
+    public void OldFiles_LoadWithoutAForwardReference()
+    {
+        var saved = CameraCalibration.FilePath;
+        var path = Path.Combine(Path.GetTempPath(), $"mrr-camera-calibration-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, """
+                { "AIM-OLD": { "YawDeg": -0.66, "SideMm": -2.7, "Frames": 3, "MeasuredAt": "2026-11-29T19:53:41-05:00" } }
+                """);
+            CameraCalibration.FilePath = path;
+            CameraCalibration.Load();
+            var offset = CameraCalibration.Get("AIM-OLD");
+            Assert.NotNull(offset);
+            Assert.Equal(-0.66, offset!.YawDeg);
+            Assert.Null(offset.AheadMm);
+        }
+        finally
+        {
+            CameraCalibration.FilePath = saved;
+            CameraCalibration.Load();
+            File.Delete(path);
+        }
     }
 
     [Fact]

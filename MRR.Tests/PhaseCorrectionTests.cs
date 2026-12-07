@@ -20,7 +20,10 @@ public class PhaseCorrectionTests
         Verdict = trusted ? "trusted" : "unstable (the two samplings differ)",
     };
 
-    private static CameraCalibration.Offset Offset(double yawDeg, double sideMm) => new(yawDeg, sideMm, 3, DateTime.Now);
+    private static CameraCalibration.Offset Offset(double yawDeg, double sideMm, double? aheadMm = null) =>
+        new(yawDeg, sideMm, 3, DateTime.Now, aheadMm);
+
+    private static SeamAnalysis WithAhead(SeamAnalysis reading, double aheadMm) => reading with { AheadMm = aheadMm };
 
     [Fact]
     public void UntrustedReading_DoesNothing()
@@ -84,6 +87,44 @@ public class PhaseCorrectionTests
     public void UnbelievableHeading_DoesNothing()
     {
         Assert.True(PhaseCorrection.PlanFor(Reading(12, 12), Offset(0, 0), false).IsNone);
+    }
+
+    [Theory]
+    [InlineData(113, 8)]     // 10 mm further back than when calibrated: 80% of it, forward
+    [InlineData(93, -8)]     // 10 mm too far forward: back
+    [InlineData(107, 0)]     // within 8 mm
+    [InlineData(130, 0)]     // over 20 mm: left for the GM
+    public void Forward_IsCorrectedAgainstTheCalibratedDistance(double ahead, int nudge)
+    {
+        var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 0), ahead), Offset(0, 0, aheadMm: 103), false);
+        Assert.Equal(nudge, plan.ForwardNudgeMm);
+        Assert.Equal(0, plan.NudgeMm);
+        Assert.Equal(ahead - 103, plan.ForwardMm!.Value, 6);
+    }
+
+    [Fact]
+    public void Forward_NeedsAForwardCalibration()
+    {
+        var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 0), 120), Offset(0, 0), false);
+        Assert.Equal(0, plan.ForwardNudgeMm);
+        Assert.Null(plan.ForwardMm);
+        Assert.Contains("no forward calibration", plan.Reason);
+    }
+
+    [Fact]
+    public void Forward_NeedsACrossSeam()
+    {
+        var plan = PhaseCorrection.PlanFor(Reading(0, 0), Offset(0, 0, aheadMm: 103), false);
+        Assert.Equal(0, plan.ForwardNudgeMm);
+        Assert.Contains("no cross seam", plan.Reason);
+    }
+
+    [Fact]
+    public void SidewaysAndForward_CanBothBeNudged()
+    {
+        var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 12), 93), Offset(0, 0, aheadMm: 103), false);
+        Assert.Equal(-10, plan.NudgeMm);
+        Assert.Equal(-8, plan.ForwardNudgeMm);
     }
 
     [Fact]

@@ -1,5 +1,39 @@
 # Robot movement — session handoff
 
+## Status 2026-12-06 — resume here
+
+**Where things are:** Phases 0–1 done; Phase 3 is the camera correction once per phase (GM menu **Align**), played
+with Align on 2026-12-06. Details and numbers: [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md), sections
+"Game review", "Correction once per phase" and its "Second game", "Third game" and "Forward/back and a check after
+each nudge" subsections.
+
+- **The server runs an old build** (`/srv/mrr/game/MRR.dll` from 2026-11-29 09:54). It lacks the on-board /
+  robot-ahead fix (committed in `9f5cf7f`, 2026-11-30) and everything below. Deploy with `mrrctl deploy game`.
+- **Uncommitted on branch `robot-movement-phase3`** (built 2026-12-06, builds with 0 errors): a check frame after each
+  nudge; forward/back measurement from the cross seam (`SeamAnalysis.AheadMm`); forward nudges for robots calibrated
+  after this change; new `phase-log.csv` columns; Look draws the cross seam; forward tests; the design doc section;
+  analysis scripts in `tools/movement_review/`.
+- **Open before using forward nudges:** the C# cross-seam distance differs from the prototype's by more than 3 mm on
+  106 of 725 frames (median 1.3 mm): find out why. Also run the full test suite (only the 41 seam/correction/
+  calibration tests were run after the last change).
+
+**Next, in order:**
+1. Look into the 106 frames where the C# and prototype forward readings differ (`tools/movement_review/`: run
+   `seams/` and `study.py` + `single.py`, compare); fix or accept.
+2. Run all tests; commit; `mrrctl deploy game`.
+3. Recalibrate every robot **twice** from fresh hand placements (Calibrate on `align.html`), keeping a result only if
+   the two agree within ~0.5° (Hulk and Smashbot calibrations were doubtful, 2.6° and 1.4° apart) and the forward
+   reference is present.
+4. Play with **Align** on. Then read `/home/mrr/images/phase/phase-log.csv`: the "check after nudge" lines (do nudges
+   move what they are asked?), forward nudges, and whether sideways/forward errors drop compared with the third game.
+
+**Known so far:** heading within ~2° (90%) with the board reference; sideways median ~5 mm, 90% within ~13 mm, mostly
+new each phase (correlation ~0.25 between phases), so sideways-only correction barely changed the distribution; after
+a nudge, 73% of robots read under 8 mm next phase vs 62% without (small samples). Players never waited for the
+pictures (all phases done before the "Run Phase" tap).
+
+---
+
 **Written 2026-11-28.** The short "where am I, what next" version of
 [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md), so a session on the Raspberry Pi (next to the robots) can start
 in a few minutes. It is draft guidance written by an AI assistant from reading the code. **No robot was run to

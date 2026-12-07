@@ -12,14 +12,19 @@ namespace MRR.Devices
     /// </summary>
     public static class CameraCalibration
     {
-        public record Offset(double YawDeg, double SideMm, int Frames, DateTime MeasuredAt);
+        /// <summary>
+        /// YawDeg/SideMm: what the camera reads for a squared, centered robot. AheadMm: its distance to
+        /// the cross seam ahead (SeamAnalysis.AheadMm) when centered; null in calibrations made before
+        /// 2026-12-06 or when the frames had no cross seam, and then forward is not corrected.
+        /// </summary>
+        public record Offset(double YawDeg, double SideMm, int Frames, DateTime MeasuredAt, double? AheadMm = null);
 
         public static string FilePath { get; set; } = Path.Combine("images", "camera-calibration.json");
 
         // A hand-placed robot further off than this was not placed squarely (or the reading is wrong).
         public const double MaxYawDeg = 6, MaxSideMm = 15;
         // The calibration frames must agree with each other this closely.
-        public const double MaxSpreadYawDeg = 0.5, MaxSpreadSideMm = 2.0;
+        public const double MaxSpreadYawDeg = 0.5, MaxSpreadSideMm = 2.0, MaxSpreadAheadMm = 3.0;
 
         private static readonly object _lock = new();
         private static Dictionary<string, Offset> _offsets = new(StringComparer.OrdinalIgnoreCase);
@@ -84,7 +89,12 @@ namespace MRR.Devices
             double yaw = yaws.Average(), side = sides.Average();
             if (Math.Abs(yaw) > MaxYawDeg || Math.Abs(side) > MaxSideMm)
                 return (null, $"the robot reads {yaw:+0.0;-0.0}° and {side:+0.0;-0.0} mm off; place it squarely in the middle of the tile and try again");
-            return (new Offset(Math.Round(yaw, 2), Math.Round(side, 1), trusted.Count, now), "ok");
+            // Forward reference: only from frames that found the cross seam, and only if they agree.
+            var aheads = trusted.Where(r => r.AheadMm != null).Select(r => r.AheadMm!.Value).ToList();
+            double? ahead = aheads.Count >= 2 && aheads.Max() - aheads.Min() <= MaxSpreadAheadMm ? Math.Round(aheads.Average(), 1) : null;
+            string note = ahead != null ? "ok"
+                : $"ok, but no forward reference ({aheads.Count} frames found the cross seam{(aheads.Count >= 2 ? $", {aheads.Min():F1} to {aheads.Max():F1} mm" : "")}): forward will not be corrected";
+            return (new Offset(Math.Round(yaw, 2), Math.Round(side, 1), trusted.Count, now, ahead), note);
         }
     }
 }

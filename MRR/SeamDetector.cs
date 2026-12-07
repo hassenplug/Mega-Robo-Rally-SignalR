@@ -51,6 +51,19 @@ public record SeamAnalysis
     /// <summary>The robot's offset from the middle of its column, mm; positive = right of center.</summary>
     public double? SideMm => LeftSlope is double l && RightSlope is double r && r > l
         ? -SeamDetector.SquareMm / 2 * (l + r) / (r - l) : null;
+
+    /// <summary>
+    /// Row (0..1) of the first cross seam the camera sees inside the robot's column, null if none.
+    /// The camera can't see the floor closer than about 48 mm, so this is the far edge of the square
+    /// ahead, not the robot's own front edge.
+    /// </summary>
+    public double? CrossSeamY { get; init; }
+
+    /// <summary>
+    /// Distance from the camera to that cross seam, mm (about 103 when a robot is where it usually
+    /// is). Larger = the robot is further back. Only on trusted readings.
+    /// </summary>
+    public double? AheadMm { get; init; }
 }
 
 public static class SeamDetector
@@ -70,6 +83,14 @@ public static class SeamDetector
     // 51 of 287 trusted readings by more than 2 mm (14 by more than 5); with it, 1 of 242 by more than
     // 2 mm and none by 5 (prototype on the 700 game frames). Disagreeing frames just aren't trusted.
     public const double MaxSelfCheckSideMm = 2.5, MaxSelfCheckYawDeg = 0.5;
+
+    // Forward position (2026-12-06, prototype on all 1618 game frames). Every AIM camera's focal length
+    // came out 405-413 px at 640x480 (from pairs of cross seams one square apart, which need no lens
+    // constant); the cross seam is looked for near where one AheadNominalMm ahead would be, within
+    // AheadWindow of that distance. It was found on 725 of 736 trusted frames and matched the
+    // two-corner detector's corners within 4.4 px on 90% of the 206 frames both read (0.6 mm per px).
+    public const double FocalPx = 408, AheadNominalMm = 105, AheadWindow = 0.35;
+    private const double CrossMinScore = 0.55, CrossInset = 0.12;
 
     // Everything below is tuned at half the camera's 640x480: a 320x240 frame.
     private const int W = 320, H = 240;
@@ -97,19 +118,107 @@ public static class SeamDetector
             double dSide = Math.Abs(a.SideMm!.Value - b.SideMm!.Value), dYaw = Math.Abs(a.YawDeg - b.YawDeg);
             if (dSide > MaxSelfCheckSideMm || dYaw > MaxSelfCheckYawDeg)
                 return a with { Trusted = false, Verdict = $"unstable (the two samplings differ by {dSide:F1} mm, {dYaw:F1}°)" };
-            return a with
+            var both = a with
             {
                 VanishingX = (a.VanishingX + b.VanishingX) / 2,
                 VanishingY = (a.VanishingY + b.VanishingY) / 2,
                 LeftSlope = (a.LeftSlope + b.LeftSlope) / 2,
                 RightSlope = (a.RightSlope + b.RightSlope) / 2,
             };
+            return WithCrossSeam(both, luma);
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[seams] analysis error: {ex.Message}");
             return SeamAnalysis.None;
         }
+    }
+
+    // The cross seam inside the robot's column (full resolution): rows where a thin, flat dark line
+    // runs across most of the column between the two column seams (tilts up to +-0.06 tried), the
+    // strongest first; the one nearest where a seam AheadNominalMm ahead would be is taken.
+    private static SeamAnalysis WithCrossSeam(SeamAnalysis a, int[] luma)
+    {
+        int fw = 2 * W, fh = 2 * H;
+        double vx = a.VanishingX * fw, vy = a.VanishingY * fh, bl = a.LeftSlope!.Value, br = a.RightSlope!.Value;
+        double focalH = FocalPx * a.CameraHeightMm!.Value;          // row offset below the horizon = focalH / Z
+        double expected = focalH / AheadNominalMm;
+
+        var flat = ThinDarkFlat(luma, fw, fh);
+        var score = new double[fh];
+        for (int y = (int)vy + 12; y < fh; y++)
+        {
+            if (y < 0) continue;
+            double xl = vx + bl * (y - vy), xr = vx + br * (y - vy);
+            int x0 = Math.Max(0, (int)Math.Ceiling(xl + CrossInset * (xr - xl)));
+            int x1 = Math.Min(fw - 1, (int)Math.Floor(xr - CrossInset * (xr - xl)));
+            if (x1 - x0 < 30) continue;
+            double xc = (x0 + x1) / 2.0;
+            for (int ti = -12; ti <= 12; ti++)
+            {
+                double t = ti * 0.005;
+                int hits = 0, n = 0;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int yy = (int)Math.Round(y + t * (x - xc));
+                    if (yy < 0 || yy >= fh) continue;
+                    n++;
+                    if (flat[yy * fw + x]) hits++;
+                }
+                if (n > 0) score[y] = Math.Max(score[y], (double)hits / n);
+            }
+        }
+
+        // Strong rows, 6 px apart at least, then the one nearest the expected row within the window.
+        var peaks = new List<int>();
+        foreach (int y in Enumerable.Range(0, fh).Where(y => score[y] >= CrossMinScore).OrderByDescending(y => score[y]))
+            if (peaks.All(p => Math.Abs(p - y) > 6)) peaks.Add(y);
+        int? best = null;
+        foreach (int y in peaks)
+        {
+            double off = y - vy;
+            if (Math.Abs(off - expected) > AheadWindow * expected) continue;
+            if (best == null || Math.Abs(off - expected) < Math.Abs(best.Value - vy - expected)) best = y;
+        }
+        return best is int row ? a with { CrossSeamY = (double)row / fh, AheadMm = focalH / (row - vy) } : a;
+    }
+
+    // Full resolution: dark against the 33x33 mean around it, with lighter floor 2-10 px above and
+    // below; marks rows +-1 so a slightly tilted seam still scores.
+    private static bool[] ThinDarkFlat(int[] luma, int fw, int fh)
+    {
+        int r = 16, k = 2 * r + 1, pw = fw + 2 * r, ph = fh + 2 * r, sw = pw + 1;
+        var sum = new double[sw * (ph + 1)];
+        for (int y = 0; y < ph; y++)
+        {
+            int sy = Math.Clamp(y - r, 0, fh - 1);
+            double rowSum = 0;
+            for (int x = 0; x < pw; x++)
+            {
+                rowSum += luma[sy * fw + Math.Clamp(x - r, 0, fw - 1)];
+                sum[(y + 1) * sw + x + 1] = sum[y * sw + x + 1] + rowSum;
+            }
+        }
+        var dark = new bool[fw * fh];
+        for (int y = 0; y < fh; y++)
+            for (int x = 0; x < fw; x++)
+            {
+                double mean = (sum[(y + k) * sw + x + k] - sum[y * sw + x + k] - sum[(y + k) * sw + x] + sum[y * sw + x]) / (k * k);
+                dark[y * fw + x] = luma[y * fw + x] < DarkFraction * mean;
+            }
+        var flat = new bool[fw * fh];
+        for (int y = 0; y < fh; y++)
+            for (int x = 0; x < fw; x++)
+            {
+                int i = y * fw + x;
+                if (!dark[i]) continue;
+                for (int d = 2; d <= 10; d++)
+                    if (y - d >= 0 && y + d < fh && !dark[i - d * fw] && !dark[i + d * fw]) { flat[i] = true; break; }
+            }
+        var grown = (bool[])flat.Clone();
+        for (int i = fw; i < fw * fh - fw; i++)
+            if (flat[i - fw] || flat[i + fw]) grown[i] = true;
+        return grown;
     }
 
     // One sampling: seam pixels, the strongest lines, their vanishing point, the column's seams.

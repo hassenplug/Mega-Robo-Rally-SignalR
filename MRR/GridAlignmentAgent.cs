@@ -603,10 +603,19 @@ public static class GridAlignmentAgent
                     }
                 }
 
-                // The seam reading: vanishing point and the robot's two column seams, in cyan.
+                // The seam reading: vanishing point and the robot's two column seams in cyan, and the
+                // cross seam used for forward/back in magenta, between them.
                 if (seams is { HasVanishingPoint: true })
                 {
                     double vx = seams.VanishingX * w, vy = seams.VanishingY * h;
+                    if (seams.CrossSeamY is double cy && seams.LeftSlope is double cl && seams.RightSlope is double cr)
+                    {
+                        int row = (int)Math.Round(cy * h);
+                        int x0 = Math.Max(0, (int)(vx + cl * (row - vy))), x1 = Math.Min(w - 1, (int)(vx + cr * (row - vy)));
+                        for (int x = x0; x <= x1; x++)
+                            for (int t = -1; t <= 1; t++)
+                                if (row + t >= 0 && row + t < h) accessor.GetRowSpan(row + t)[x] = new Rgb24(255, 0, 255);
+                    }
                     foreach (var slope in new[] { seams.LeftSlope, seams.RightSlope })
                     {
                         if (slope is not double b) continue;

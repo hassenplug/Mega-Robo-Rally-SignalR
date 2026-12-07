@@ -3,7 +3,8 @@ namespace MRR.Devices
     /// <summary>
     /// Correction once per phase (ROBOT_MOVEMENT_DESIGN.md, "Correction once per phase"). From the
     /// frame PhaseFrames takes at the end of each phase, while every robot is stopped: a robot the
-    /// seams show 8-20 mm off sideways gets one straight sideways nudge, and a robot whose camera has
+    /// seams show 8-20 mm off sideways gets one straight sideways nudge, one 8-20 mm off forward/back
+    /// (since 2026-12-06, robots calibrated since then) one straight forward/back nudge, and a robot whose camera has
     /// been calibrated gets its heading-hold reference set to the heading the board says it should
     /// have (no motion; its next turn takes the error out). Off by default: GM menu "Align",
     /// GET /api/settings/phase-correction, GridAlignment:PhaseCorrection.
@@ -26,13 +27,15 @@ namespace MRR.Devices
         public const double MaxYawDeg = 10;
 
         /// <summary>
-        /// NudgeMm: sideways drive, positive = right, 0 = none. HeadingCorrectionDeg: clockwise degrees
-        /// to add to the robot's current heading for its heading-hold reference, null = leave it.
-        /// SideMm / YawDeg: the reading after the camera offset, null when not used.
+        /// NudgeMm: sideways drive, positive = right. ForwardNudgeMm: straight drive, positive = forward.
+        /// 0 = none. HeadingCorrectionDeg: clockwise degrees to add to the robot's current heading for its
+        /// heading-hold reference, null = leave it. SideMm / ForwardMm / YawDeg: the reading after the
+        /// camera offset (ForwardMm positive = further back than when calibrated), null when not used.
         /// </summary>
-        public record Plan(int NudgeMm, double? HeadingCorrectionDeg, double? SideMm, double? YawDeg, string Reason)
+        public record Plan(int NudgeMm, int ForwardNudgeMm, double? HeadingCorrectionDeg,
+            double? SideMm, double? ForwardMm, double? YawDeg, string Reason)
         {
-            public bool IsNone => NudgeMm == 0 && HeadingCorrectionDeg == null;
+            public bool IsNone => NudgeMm == 0 && ForwardNudgeMm == 0 && HeadingCorrectionDeg == null;
         }
 
         /// <param name="seams">This phase's reading.</param>
@@ -42,27 +45,36 @@ namespace MRR.Devices
         /// came from exactly that.</param>
         public static Plan PlanFor(SeamAnalysis seams, CameraCalibration.Offset? offset, bool robotAhead)
         {
-            if (robotAhead) return new Plan(0, null, null, null, "another robot directly ahead");
-            if (!seams.Trusted) return new Plan(0, null, null, null, seams.Verdict);
+            if (robotAhead) return new Plan(0, 0, null, null, null, null, "another robot directly ahead");
+            if (!seams.Trusted) return new Plan(0, 0, null, null, null, null, seams.Verdict);
 
             double yaw = seams.YawDeg - (offset?.YawDeg ?? 0);
             double side = seams.SideMm!.Value - (offset?.SideMm ?? 0);
             if (Math.Abs(yaw) > MaxYawDeg)
-                return new Plan(0, null, side, yaw, $"heading {yaw:+0.0;-0.0}° is not believable");
+                return new Plan(0, 0, null, side, null, yaw, $"heading {yaw:+0.0;-0.0}° is not believable");
+
+            var notes = new List<string>();
+            int nudge = Correction(-side, $"sideways {side:+0.0;-0.0} mm", "right", "left", notes);
+
+            // Forward needs the robot's own centered distance from a calibration made since 2026-12-06.
+            double? forward = seams.AheadMm is double z && offset?.AheadMm is double z0 ? z - z0 : null;
+            int forwardNudge = 0;
+            if (forward is double fwd) forwardNudge = Correction(fwd, $"forward {fwd:+0.0;-0.0} mm", "forward", "back", notes);
+            else notes.Add(offset?.AheadMm == null ? "forward not used (no forward calibration)" : "forward not used (no cross seam)");
 
             double? heading = offset != null ? yaw : null;
-            string headingNote = offset != null
-                ? $"heading reference set {yaw:+0.0;-0.0}°"
-                : "heading not used (camera not calibrated)";
+            notes.Add(offset != null ? $"heading reference set {yaw:+0.0;-0.0}°" : "heading not used (camera not calibrated)");
+            return new Plan(nudge, forwardNudge, heading, side, forward, yaw, string.Join("; ", notes));
+        }
 
-            if (Math.Abs(side) < ThresholdMm)
-                return new Plan(0, heading, side, yaw, $"sideways {side:+0.0;-0.0} mm, within {ThresholdMm} mm; {headingNote}");
-            if (Math.Abs(side) > MaxReadingMm)
-                return new Plan(0, heading, side, yaw, $"sideways {side:+0.0;-0.0} mm is over {MaxReadingMm} mm: left for the GM; {headingNote}");
-
-            int nudge = (int)Math.Round(-side * NudgeGain);   // right of center (+) -> move left (-)
-            return new Plan(nudge, heading, side, yaw,
-                $"sideways {side:+0.0;-0.0} mm: nudge {Math.Abs(nudge)} mm {(nudge > 0 ? "right" : "left")}; {headingNote}");
+        // A drive of 80% of `error` (positive = toward `plus`) when it is 8-20 mm; otherwise none.
+        private static int Correction(double error, string reading, string plus, string minus, List<string> notes)
+        {
+            if (Math.Abs(error) < ThresholdMm) { notes.Add($"{reading}, within {ThresholdMm} mm"); return 0; }
+            if (Math.Abs(error) > MaxReadingMm) { notes.Add($"{reading} is over {MaxReadingMm} mm: left for the GM"); return 0; }
+            int mm = (int)Math.Round(error * NudgeGain);
+            notes.Add($"{reading}: nudge {Math.Abs(mm)} mm {(mm > 0 ? plus : minus)}");
+            return mm;
         }
     }
 }

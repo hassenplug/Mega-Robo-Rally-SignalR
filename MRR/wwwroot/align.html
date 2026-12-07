@@ -109,6 +109,7 @@
     function seamText(seams) {
         if (!seams || !seams.trusted) return 'Seams: ' + ((seams && seams.verdict) || 'no reading') + '.';
         return 'Seams: heading ' + fmt(seams.yawDeg, 1, '\u00b0') + ', sideways ' + fmt(seams.sideMm, 1, ' mm') +
+            (seams.aheadMm != null ? ', cross seam ' + seams.aheadMm.toFixed(1) + ' mm ahead' : ', no cross seam') +
             ' (camera ' + seams.cameraHeightMm.toFixed(0) + ' mm up).';
     }
 
@@ -121,7 +122,8 @@
                 var corners = !r.analysis || !r.analysis.found ? 'Corners: not found.'
                     : !r.plausible ? 'Corners: found, but fail the perspective check.'
                     : 'Corners: midY ' + r.analysis.midY.toFixed(3) + ' (target ' + r.targetPlusHeightNorm + ').';
-                var cal = r.calibration ? 'Camera offset ' + fmt(r.calibration.yawDeg, 2, '\u00b0') + ', ' + fmt(r.calibration.sideMm, 1, ' mm') + '.'
+                var cal = r.calibration ? 'Camera offset ' + fmt(r.calibration.yawDeg, 2, '\u00b0') + ', ' + fmt(r.calibration.sideMm, 1, ' mm') +
+                    (r.calibration.aheadMm != null ? ', centered ' + r.calibration.aheadMm.toFixed(1) + ' mm ahead' : ', no forward reference') + '.'
                     : 'Camera not calibrated.';
                 var fix = r.phaseCorrection ? 'Correction would: ' + r.phaseCorrection.reason + '.' : '';
                 return { text: seamText(r.seams) + ' ' + cal + ' ' + fix + ' ' + corners, bad: !(r.seams && r.seams.trusted) };
@@ -136,7 +138,10 @@
             function () { return null; },
             function (r) {
                 if (r.offset) return { text: 'Calibrated ' + r.hostname + ': heading ' + fmt(r.offset.yawDeg, 2, '\u00b0') +
-                    ', sideways ' + fmt(r.offset.sideMm, 1, ' mm') + ' (' + r.offset.frames + ' frames).', bad: false };
+                    ', sideways ' + fmt(r.offset.sideMm, 1, ' mm') +
+                    (r.offset.aheadMm != null ? ', centered ' + r.offset.aheadMm.toFixed(1) + ' mm from the cross seam' : '') +
+                    ' (' + r.offset.frames + ' frames).' + (r.note && r.note !== 'ok' ? ' ' + r.note : ''),
+                    bad: r.offset.aheadMm == null };
                 return { text: 'Not calibrated: ' + (r.error || 'see the JSON below'), bad: true };
             });
     };

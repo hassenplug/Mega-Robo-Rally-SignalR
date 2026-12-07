@@ -214,7 +214,7 @@ Trundlebot set aside off the board in turn 23):
 
 Items 3 and 4 were built on 2026-11-29: see "Correction once per phase" below.
 
-## Correction once per phase (built 2026-11-29; measuring tried in a game, nudges not yet)
+## Correction once per phase (built 2026-11-29; played with Align on 2026-12-06)
 
 Built from the game review's recommendations 3 and 4. **Off by default:** GM menu **Align**,
 `GET /api/settings/phase-correction?enabled=true`, or `GridAlignment:PhaseCorrection` in `appsettings.json`.
@@ -281,9 +281,69 @@ All six cameras were calibrated, but **Align stayed off**, so nothing was correc
   placements; Hulk 2.6° over two. A heading offset that is 2° wrong would steer that robot 2° crooked every turn, so
   calibrate each robot twice from fresh placements and keep it only if the two agree within ~0.5°.
 
-**Not known yet, to settle on the board:** whether 8–20 mm sideways nudges at speed 50 move what they are asked (the
-gain of 0.8 assumes small drives overshoot, as 2–4 mm alignment nudges did). Redeploy, check the calibrations, then
-play with **Align** on and review `phase-log.csv`.
+### Third game, 2026-12-06 (12 turns, Align on from turn 3 phase 4)
+
+**Played on the 2026-11-29 09:54 build, without the on-board/robot-ahead fix** (committed in `9f5cf7f`, not
+deployed). All 29 nudged frames were checked by eye: none was off the board; one had another robot directly ahead
+(Hulk T10 P4, nudged 8 mm), which the fixed build would have skipped.
+
+- **What it did:** 29 sideways nudges of 6–15 mm on all six robots and 134 heading-reference updates; none stopped at
+  the time limit or started too late. Players never waited: all 39 phases with a prompt were done before the tap
+  (median 0.6 s per phase without a nudge, 1.2 s with one, max 2.3 s).
+- **Sideways, overall: hardly changed** (trusted readings, calibrated, taken before each phase's own nudge):
+
+  | | Median | 90% within | 8 mm or more | Heading, 90% within |
+  |---|---|---|---|---|
+  | Game 2, no correction | 5.0 mm | 14.0 mm | 28% | 2.2° |
+  | This game before Align (T1–T3P3) | 4.6 mm | 11.9 mm | 33% | 3.3° |
+  | This game, Align on | 5.0 mm | 13.4 mm | 25% | 2.0° |
+  | ... turns 6–12 | 4.7 mm | 12.9 mm | 22% | 1.6° |
+
+- **Why: most sideways error is new each phase.** Without correction, a robot's sideways reading correlates only
+  0.24 (game 2) to 0.31 (this game before Align) with its reading one phase later; turns also swap forward/back
+  error (never corrected) into sideways error. Correcting the last phase's error can only remove the part that
+  carries over.
+- **The nudged robots did end closer:** after an 8–20 mm reading, the next phase's reading was under 8 mm in 73% of
+  22 nudged cases against 62% of 39 cases in game 2 without correction (median next reading 5.1 vs 6.2 mm). Small
+  samples: suggestive, not proven. Hulk read left three phases running despite nudges (−12.8, −16.9, −12.1 mm), and
+  Smashbot swung +13 → −14 mm across two nudges with a robot alongside both times.
+- **Heading looks better** with the board reference: 90% within 1.6–2.0° against 2.2–3.3° without.
+
+**Not known yet:** whether the nudges move what they are asked (no frame is taken after a nudge, only at the end of
+the next phase, after that phase's moves). Deploy the fixed build before the next game.
+
+### Forward/back and a check after each nudge (built 2026-12-06, not deployed, not run on a robot)
+
+Built after the third game, because most sideways error is new each phase and turns move uncorrected forward/back
+error into sideways error. **Uncommitted** at the time of writing; analysis scripts in
+[tools/movement_review/](../tools/movement_review/README.md).
+
+- **What the camera can see:** pairs of cross seams one square apart give each camera's focal length with no lens
+  constant: 405–413 px at 640×480 on all six cameras. With the camera ~46 mm up, the bottom of the frame is ~48 mm
+  ahead, so **the robot's own front edge is never in view**: the first cross seam it sees is the far edge of the
+  square ahead, a median 103 mm away (80% of frames 96–114 mm, per camera 101–105 mm). The two-corner detector's
+  "front corners" are that same seam (it matched within 4.4 px on 90% of 206 frames both read; 1 px ≈ 0.6 mm).
+- **Measuring: `SeamAnalysis.AheadMm` / `CrossSeamY`** (`SeamDetector.WithCrossSeam`): on trusted readings only,
+  rows inside the robot's column (between its two column seams, 12% inset) where a thin flat dark line runs across
+  at least 55% of the width (tilts ±0.06 tried); the strong row nearest where a seam 105 mm ahead would be, within
+  35%, gives `AheadMm = 408 × camera height / (row − horizon)`. Prototype: found on 725 of 736 trusted frames. The C#
+  port differs from the prototype by a median 1.3 mm (90% within 3.3 mm), but by more than 3 mm on 106 of 725
+  frames: **not yet looked into.**
+- **Correcting: `PhaseCorrection`** now also plans `ForwardNudgeMm` (positive = forward) from `AheadMm` minus the
+  robot's calibrated `AheadMm`, with the sideways rules (under 8 mm none, 8–20 mm 80% of it, over 20 left for the
+  GM). **Only for robots calibrated since this change** (`CameraCalibration.Offset.AheadMm`; older calibration
+  files load without it, and then forward is not corrected). `PhaseFrames` drives sideways first, then forward/back,
+  each straight (`RobotConnection.NudgeAsync`), each only if it can start by 4.0 s / 4.5 s.
+- **Checking:** after a nudge that stopped by itself, one more frame (started by 4.8 s, 1.5 s camera limit, so it
+  ends inside the 7 s wait) is logged as its own `phase-log.csv` line, "check after nudge: sideways b -> a mm, moved
+  m mm (asked n); ahead ...". This shows how far nudges really move.
+- **Log:** `phase-log.csv` gained `ahead_mm`, `offset_ahead_mm`, `forward_nudge_mm`; the first write with the new
+  columns renames an older file to `phase-log-until-<time>.csv`.
+- **Look / Calibrate** on `align.html` show the cross-seam distance and the calibrated forward reference; Look's
+  image draws the cross seam in magenta. Calibrate keeps the forward reference only if at least two frames found the
+  cross seam within 3 mm of each other.
+- **Tests:** forward cases added to `PhaseCorrectionTests` and `CameraCalibrationTests` (41 pass in the seam,
+  correction and calibration classes); the full suite was not re-run after the last change.
 
 ## Decisions for the owner (defaults in bold)
 

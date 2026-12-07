@@ -492,8 +492,9 @@ app.MapGet("/api/robot/calibrate/{robotId:int}", async (int robotId, DataService
     if (offset == null)
         return Results.BadRequest(new { error = reason, readings });
     MRR.Devices.CameraCalibration.Set(connection.Hostname, offset);
-    Console.WriteLine($"[camera calibration] {connection.Hostname}: heading {offset.YawDeg:+0.00;-0.00}°, sideways {offset.SideMm:+0.0;-0.0} mm");
-    return Results.Ok(new { hostname = connection.Hostname, offset, readings });
+    Console.WriteLine($"[camera calibration] {connection.Hostname}: heading {offset.YawDeg:+0.00;-0.00}°, sideways {offset.SideMm:+0.0;-0.0} mm, " +
+                      (offset.AheadMm is double ahead ? $"ahead {ahead:F1} mm" : "no forward reference"));
+    return Results.Ok(new { hostname = connection.Hostname, offset, note = reason, readings });
 });
 
 // Every robot's stored camera offset, by hostname.
