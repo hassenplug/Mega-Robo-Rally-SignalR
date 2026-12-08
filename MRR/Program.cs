@@ -46,11 +46,13 @@ GridAlignmentAgent.ImageDirectory =
 MRR.Devices.PhaseFrames.Enabled = app.Configuration.GetValue("GridAlignment:CapturePhaseFrames", false);
 MRR.Devices.PhaseFrames.ImageDirectory =
     app.Configuration["GridAlignment:PhaseImageDirectory"] ?? MRR.Devices.PhaseFrames.ImageDirectory;
-MRR.Devices.PhaseCorrection.Enabled = app.Configuration.GetValue("GridAlignment:PhaseCorrection", false);
+MRR.Devices.PhaseCorrection.Enabled = app.Configuration.GetValue("GridAlignment:PhaseCorrection", true);
 MRR.Devices.PhaseCorrection.ForwardEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionForward", false);
 MRR.Devices.PhaseCorrection.UseCalibration = app.Configuration.GetValue("GridAlignment:UseCameraCalibration", false);
 MRR.Devices.RobotConnection.CompensateDriveHeading = app.Configuration.GetValue("Movement:CompensateDriveHeading", true);
 MRR.Devices.MoveLog.Enabled = app.Configuration.GetValue("Movement:LogMoves", true);
+MRR.Devices.RobotConnection.TurnTrimRightDeg = app.Configuration.GetValue("Movement:TurnTrimRightDeg", 0.45);
+MRR.Devices.RobotConnection.TurnTrimLeftDeg = app.Configuration.GetValue("Movement:TurnTrimLeftDeg", 0.75);
 MRR.Devices.PhaseCorrection.SharedForwardReferenceMm =
     app.Configuration.GetValue("GridAlignment:SharedForwardReferenceMm", 104.0);
 MRR.Devices.CameraCalibration.FilePath =
@@ -152,8 +154,21 @@ app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward) =>
 
 // Game moves: drive-heading compensation and the per-move log (MRR.Devices.RobotConnection,
 // MRR.Devices.MoveLog). Without parameters it just reports the current settings.
-app.MapGet("/api/settings/movement", (bool? compensate, bool? log) =>
+app.MapGet("/api/settings/movement", (bool? compensate, bool? log, double? trimRight, double? trimLeft) =>
 {
+    // A turn trim is a fraction of a degree; anything past 3 is a typo that would leave turns visibly short.
+    if (trimRight is double r && Math.Abs(r) > 3 || trimLeft is double lt && Math.Abs(lt) > 3)
+        return Results.BadRequest("turn trims must be between -3 and 3 degrees");
+    if (trimRight is double tr)
+    {
+        MRR.Devices.RobotConnection.TurnTrimRightDeg = tr;
+        Console.WriteLine($"TurnTrimRightDeg set to {tr}");
+    }
+    if (trimLeft is double tl)
+    {
+        MRR.Devices.RobotConnection.TurnTrimLeftDeg = tl;
+        Console.WriteLine($"TurnTrimLeftDeg set to {tl}");
+    }
     if (compensate is bool c)
     {
         MRR.Devices.RobotConnection.CompensateDriveHeading = c;
@@ -164,7 +179,13 @@ app.MapGet("/api/settings/movement", (bool? compensate, bool? log) =>
         MRR.Devices.MoveLog.Enabled = l;
         Console.WriteLine($"LogMoves set to {l}");
     }
-    return Results.Ok(new { compensateDriveHeading = MRR.Devices.RobotConnection.CompensateDriveHeading, logMoves = MRR.Devices.MoveLog.Enabled });
+    return Results.Ok(new
+    {
+        compensateDriveHeading = MRR.Devices.RobotConnection.CompensateDriveHeading,
+        logMoves = MRR.Devices.MoveLog.Enabled,
+        turnTrimRightDeg = MRR.Devices.RobotConnection.TurnTrimRightDeg,
+        turnTrimLeftDeg = MRR.Devices.RobotConnection.TurnTrimLeftDeg,
+    });
 });
 
 // One camera frame from every robot at the end of each phase (MRR.Devices.PhaseFrames).

@@ -6,7 +6,7 @@ namespace MRR.Devices
     /// seams show 8-20 mm off sideways gets one straight sideways nudge, one 8-20 mm off forward/back
     /// (since 2026-12-06, robots calibrated since then) one straight forward/back nudge, and a robot whose camera has
     /// been calibrated gets its heading-hold reference set to the heading the board says it should
-    /// have (no motion; its next turn takes the error out). Off by default: GM menu "Align",
+    /// have (no motion; its next turn takes the error out). On by default since 2026-12-07: GM menu "Align",
     /// GET /api/settings/phase-correction, GridAlignment:PhaseCorrection.
     ///
     /// Numbers from the 2026-11-28 game (275 trusted readings): 80% of robots were within 8 mm,
@@ -15,7 +15,7 @@ namespace MRR.Devices
     /// </summary>
     public static class PhaseCorrection
     {
-        public static bool Enabled { get; set; }
+        public static bool Enabled { get; set; } = true;
 
         /// <summary>
         /// Forward/back nudges (GridAlignment:PhaseCorrectionForward, /api/settings/phase-correction?forward=).

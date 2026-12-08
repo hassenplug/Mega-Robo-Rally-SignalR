@@ -45,9 +45,42 @@ reference (e.g. 104 mm from game data) and switching forward nudges on.
   the angle sent, compensation, IMU heading and odometry before/after, odometry along/across the intended direction.
 - Still 75 mm sent per 76.2 mm square (unchanged on purpose, one change at a time).
 
-**Next game:** deploy, Align on, play. Then compare with the 2026-12-07 game: sideways readings (does compensation
-cut them?), forward readings and the "check after nudge" lines for forward nudges (is 104 mm right?), and
-`move-log.csv` (which moves and turns produce the error).
+**Game 2026-12-07 evening (12 turns, 20:43-21:23, the build above deployed, Align on):** analysis scripts were
+scratch (`g5.py`, `checks.py`, `moves.py`, `fwd.py`, `side.py`, `comp.py`), not kept; numbers here.
+- Camera, vs the afternoon game: sideways median 4.6 mm (was 5.2), 90% within 10.3 (was 14.9), over 20 mm 4 (was 7);
+  heading 90% within 1.6° (was 2.0); forward within 8 mm of 104: 80% (was 75%). Better, but nudges at gain 1.0 and
+  forward nudges changed at the same time, so this is not credited to any one change.
+- Forward nudges: 27 made, 21 checked: moved a median 1.01x what was asked (80% within 0.80-1.09x), leaving a median
+  1.0 mm. Forward readings median 104.8, so **104 mm is right**. **One went the wrong way** (Smashbot T12 P3: asked
+  +14, robot really ~16 mm too far forward already): the cross seam was found on the conveyor tile's printed arrows
+  inside the robot's column (row 0.54, the real seam is lower). Needs a guard against board graphics.
+- Sideways nudges: 25 checked, 0.98x asked, median 0.5 mm left.
+- **Distance:** odometry says 76.9 mm per 75 mm command (647 moves, p10-p90 75.4-78.5); the camera says ~76.6 mm per
+  square (ahead reading drops 0.4 mm per square driven, 42 straight-move pairs). **Keep 75 mm** (76.2 would overshoot).
+- **Sideways drift per square** (camera, straight-forward phases, no turns): median |change| 1.9 mm after 1 square,
+  6.8 after 2. Odometry saw almost none (|across| p90 2.2 mm): sideways slip again invisible to odometry. Partly
+  **per robot**: Twitch AIM-1AA57518 left ~3.6 mm/square (6 of 7), Twonky AIM-328D8418 right ~2.5, Hulk AIM-3A8A8B18
+  right ~2.2, the others near 0.
+- **Drive compensation: effect not shown.** Within each robot, drift per square still follows the compensation sent:
+  slope +0.75 ± 0.37 mm/square per degree (0 if compensation steered as intended, +1.33 if it did nothing). n = 29;
+  needs a controlled test on one robot (drive 4 squares at +3°, 0°, −3°, Look before and after).
+- **Turns overshoot on every robot:** left turns end a median −0.74° past the target (141 turns; robots' own medians
+  −0.28 to −0.99), right turns +0.44° (103; +0.25 to +0.70), clockwise U-turns +0.32° (14). A per-direction trim in the turn would remove most of the heading error the drives start with.
+- 3 robots were placed by hand between turns (heading 90-180° from the reference): compensation correctly stood aside
+  (gap over 10°); those 9 log lines have along/across against the stale reference.
+
+**Built after that game (not deployed, uncommitted, 285 tests pass):** **turn trim**. Every game turn is sent short by
+the usual overshoot, 0.45° for clockwise turns (and clockwise U-turns), 0.75° for counter-clockwise; the heading
+target stays the full turn, so the heading hold still takes out what is left (`MovePlanner.PlanTurn` trimRight/
+trimLeft; `RobotConnection.TurnTrimRightDeg/LeftDeg`; `Movement:TurnTrimRightDeg/LeftDeg`;
+`/api/settings/movement?trimRight=&trimLeft=`, 0 = off, refused past ±3). Measure in the next game: turn rows in
+`move-log.csv`, heading_after − target_heading should be near 0 both ways (it was −0.74 left, +0.44 right), and
+compensation_deg on the move after a turn should shrink (it was −0.70 after left turns, +0.50 after right).
+
+**Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.
+
+**Next, from this game:** (1) deploy and play with the turn trim; (2) controlled drive-angle test, then keep or drop
+compensation and decide on per-robot drift trims; (3) guard the forward reading against printed board graphics.
 
 **Next, in order:**
 1. Look into the 106 frames where the C# and prototype forward readings differ (`tools/movement_review/`: run

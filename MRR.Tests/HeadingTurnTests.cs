@@ -95,4 +95,51 @@ public class HeadingTurnTests
         // Without correction: 3.2 degrees off. With it, only the last turn's 0.8.
         Near(0.8, ((heading - target!.Value) % 360 + 540) % 360 - 180);
     }
+
+    // Turn trims: the angle sent is short by the usual overshoot, the target stays the full turn.
+    [Theory]
+    [InlineData(90, 89.6, 180)]    // right turn: right trim
+    [InlineData(-90, -89.3, 0)]    // left turn: left trim
+    [InlineData(180, 179.6, 270)]  // clockwise U-turn: right trim
+    [InlineData(-180, -179.3, 270)] // counter-clockwise U-turn: left trim
+    public void Trim_SendsShortAndKeepsTheFullTarget(double nominal, double angle, double newTarget)
+    {
+        var p = MovePlanner.PlanTurn(90, 90, nominal, trimRight: 0.4, trimLeft: 0.7);
+        Near(angle, p.Angle);
+        Near(newTarget, p.NewTarget);
+        Assert.False(p.Reanchored);
+    }
+
+    [Fact]
+    public void Trim_AddsToTheHeadingCorrection()
+    {
+        // Target 90, robot at 90.8 (overshot last time): 90 - 0.8 correction - 0.4 trim.
+        var p = MovePlanner.PlanTurn(90, 90.8, 90, trimRight: 0.4, trimLeft: 0.7);
+        Near(88.8, p.Angle);
+        Near(180, p.NewTarget);
+    }
+
+    [Fact]
+    public void Trim_StillAppliesWhenReanchoring()
+    {
+        var p = MovePlanner.PlanTurn(null, 3.2, 90, trimRight: 0.4, trimLeft: 0.7);
+        Near(89.6, p.Angle);
+        Near(93.2, p.NewTarget);
+        Assert.True(p.Reanchored);
+    }
+
+    [Fact]
+    public void Trim_MatchingTheOvershoot_EndsEveryTurnOnTarget()
+    {
+        // Robot overshoots 0.45 clockwise on right turns and 0.75 counter-clockwise on left turns.
+        double? target = null;
+        double heading = 0;
+        foreach (var nominal in new[] { 90, 90, -90, 90, -90, -90, 180 })
+        {
+            var p = MovePlanner.PlanTurn(target, heading, nominal, trimRight: 0.45, trimLeft: 0.75);
+            heading = MovePlanner.NormalizeHeading(heading + p.Angle + (nominal > 0 ? 0.45 : -0.75));
+            target = p.NewTarget;
+            Near(0, MovePlanner.WrapDegrees(heading - target.Value));
+        }
+    }
 }

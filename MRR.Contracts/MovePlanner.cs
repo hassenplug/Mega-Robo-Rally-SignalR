@@ -38,14 +38,22 @@ namespace MRR
         /// (<paramref name="target"/>, null if none yet). Keeps the nominal direction (a U-turn stays a
         /// U-turn the same way round). A gap over <see cref="MaxHeadingCorrection"/> is not corrected:
         /// the current heading becomes the reference (Reanchored). NewTarget is in 0..360.
+        ///
+        /// The trims are turn_for's usual overshoot, in degrees past the target: the angle sent is that
+        /// much short (<paramref name="trimRight"/> for clockwise turns, including a clockwise U-turn;
+        /// <paramref name="trimLeft"/> for counter-clockwise), while NewTarget stays the full turn. The
+        /// heading hold takes out whatever overshoot is left on the next turn either way; the trim keeps
+        /// it from being there during the drives in between.
         /// </summary>
-        public static (double Angle, double NewTarget, bool Reanchored) PlanTurn(double? target, double heading, double nominal)
+        public static (double Angle, double NewTarget, bool Reanchored) PlanTurn(double? target, double heading, double nominal,
+            double trimRight = 0, double trimLeft = 0)
         {
             double correction = target is double t ? WrapDegrees(t - heading) : 0;
             bool reanchored = target == null || Math.Abs(correction) > MaxHeadingCorrection;
             if (reanchored) correction = 0;
-            double angle = Math.Round(nominal + correction, 1);
-            return (angle, NormalizeHeading(heading + angle), reanchored);
+            double aim = Math.Round(nominal + correction, 1);
+            double angle = Math.Round(aim - (nominal >= 0 ? trimRight : -trimLeft), 2);
+            return (angle, NormalizeHeading(heading + aim), reanchored);
         }
 
         /// <summary>Largest drive-angle compensation for a heading error (DriveAngle), degrees.</summary>

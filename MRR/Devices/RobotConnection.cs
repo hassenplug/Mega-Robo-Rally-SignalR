@@ -539,8 +539,8 @@ namespace MRR.Devices
         // ValueB), aimed against the body's heading error, waited for, and logged (MoveLog).
         public async Task MoveAndWaitAsync(int distance, int angle)
         {
-            // 75 mm is sent per square while a square (3" tile) is 76.2 mm: an old deliberate "1 mm short"
-            // setting, kept for now (ROBOT_MOVEMENT_DESIGN.md: distance is a separate decision).
+            // 75 mm is sent per square while a square (3" tile) is 76.2 mm, and that is right: in the
+            // 2026-12-07 evening game robots went ~76.6 mm per square by the camera (76.9 by odometry).
             const int mmShortMove = 75;
             double nominal = RotationFunctions.Degrees(angle);
 
@@ -613,6 +613,13 @@ namespace MRR.Devices
         // MovePlanner.MaxHeadingCorrection means the robot was moved by hand, and re-anchors instead.
         private double? _targetHeading;
 
+        // turn_for's usual overshoot, sent short on every game turn (MovePlanner.PlanTurn). Measured in the
+        // 2026-12-07 evening game, all six robots at turn_rate 180: left turns ended a median 0.74 degrees
+        // past the target (141 turns), right turns 0.44 (103), clockwise U-turns 0.32 (14).
+        // Movement:TurnTrimRightDeg / TurnTrimLeftDeg; /api/settings/movement?trimRight=&trimLeft=; 0 = off.
+        public static double TurnTrimRightDeg { get; set; } = 0.45;
+        public static double TurnTrimLeftDeg { get; set; } = 0.75;
+
         public async Task TurnAndWaitAsync(int direction)
         {
             double nominal = direction * 90;
@@ -621,7 +628,7 @@ namespace MRR.Devices
             var pre = await GetStatusAsync();
             if (pre.Robot.Battery > 0) // 0 = the empty status GetStatusAsync returns with no socket
             {
-                var plan = MovePlanner.PlanTurn(_targetHeading, pre.Robot.Heading, nominal);
+                var plan = MovePlanner.PlanTurn(_targetHeading, pre.Robot.Heading, nominal, TurnTrimRightDeg, TurnTrimLeftDeg);
                 if (plan.Reanchored && _targetHeading != null)
                     Console.WriteLine($"[{RobotID}] heading {pre.Robot.Heading:F1} is more than {MovePlanner.MaxHeadingCorrection} from target {_targetHeading:F1}; re-anchoring (moved by hand?)");
                 angle = plan.Angle;
