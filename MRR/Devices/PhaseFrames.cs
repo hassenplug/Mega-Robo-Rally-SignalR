@@ -140,7 +140,7 @@ namespace MRR.Devices
                 }
 
                 var seams = SeamDetector.Analyze(image);
-                var offset = CameraCalibration.Get(connection.Hostname);
+                var offset = PhaseCorrection.OffsetFor(connection.Hostname);
                 // Position and status come from the database snapshot: a robot without one is
                 // treated as off the board, so it is never nudged.
                 var state = states.FirstOrDefault(s => s.ID == player.ID);

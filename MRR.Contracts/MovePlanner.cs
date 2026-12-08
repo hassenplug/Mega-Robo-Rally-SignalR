@@ -48,6 +48,36 @@ namespace MRR
             return (angle, NormalizeHeading(heading + angle), reanchored);
         }
 
+        /// <summary>Largest drive-angle compensation for a heading error (DriveAngle), degrees.</summary>
+        public const double MaxDriveCompensationDeg = 3.0;
+
+        /// <summary>
+        /// The drive_for angle for a game move in direction <paramref name="nominal"/> (robot-relative:
+        /// 0 ahead, 90 right, 180 back, 270 left) that keeps the robot travelling along the board when
+        /// its body is turned off the heading it should have. drive_for's angle is relative to the body,
+        /// so a body turned e degrees clockwise drives e degrees off course; sending nominal - e cancels
+        /// it. Compensation is 0 with no <paramref name="target"/> or a gap over MaxHeadingCorrection (the
+        /// robot was moved by hand; the next turn re-anchors), and capped at MaxDriveCompensationDeg.
+        /// </summary>
+        public static (double Angle, double CompensationDeg) DriveAngle(double nominal, double? target, double heading)
+        {
+            if (target is not double t) return (nominal, 0);
+            double error = WrapDegrees(heading - t);
+            if (Math.Abs(error) > MaxHeadingCorrection) return (nominal, 0);
+            double compensation = Math.Round(Math.Clamp(error, -MaxDriveCompensationDeg, MaxDriveCompensationDeg), 1);
+            return (nominal - compensation, compensation);
+        }
+
+        /// <summary>
+        /// Splits an odometry change (dx, dy; +y = heading 0, +x = heading 90) into the part along a board
+        /// direction (degrees, clockwise from heading 0) and the part across it (positive = to its right).
+        /// </summary>
+        public static (double Along, double Across) AlongAcross(double dx, double dy, double directionDeg)
+        {
+            double r = directionDeg * Math.PI / 180.0, ux = Math.Sin(r), uy = Math.Cos(r);
+            return (dx * ux + dy * uy, dx * uy - dy * ux);
+        }
+
         /// <summary>A planned drive_for, and where the robot should be after it.</summary>
         public readonly record struct MovePlan(double DistanceMm, double Angle, double TargetX, double TargetY, bool Reanchored);
 

@@ -47,6 +47,12 @@ MRR.Devices.PhaseFrames.Enabled = app.Configuration.GetValue("GridAlignment:Capt
 MRR.Devices.PhaseFrames.ImageDirectory =
     app.Configuration["GridAlignment:PhaseImageDirectory"] ?? MRR.Devices.PhaseFrames.ImageDirectory;
 MRR.Devices.PhaseCorrection.Enabled = app.Configuration.GetValue("GridAlignment:PhaseCorrection", false);
+MRR.Devices.PhaseCorrection.ForwardEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionForward", false);
+MRR.Devices.PhaseCorrection.UseCalibration = app.Configuration.GetValue("GridAlignment:UseCameraCalibration", false);
+MRR.Devices.RobotConnection.CompensateDriveHeading = app.Configuration.GetValue("Movement:CompensateDriveHeading", true);
+MRR.Devices.MoveLog.Enabled = app.Configuration.GetValue("Movement:LogMoves", true);
+MRR.Devices.PhaseCorrection.SharedForwardReferenceMm =
+    app.Configuration.GetValue("GridAlignment:SharedForwardReferenceMm", 104.0);
 MRR.Devices.CameraCalibration.FilePath =
     app.Configuration["GridAlignment:CameraCalibrationFile"] ?? MRR.Devices.CameraCalibration.FilePath;
 MRR.Devices.CameraCalibration.Load();
@@ -124,14 +130,41 @@ app.MapGet("/api/settings/robot-screen", (bool enabled, GameController gameContr
 
 // Correction once per phase from the end-of-phase frames (MRR.Devices.PhaseCorrection; the GM
 // menu's "Align" button). Without ?enabled it just reports the current setting.
-app.MapGet("/api/settings/phase-correction", (bool? enabled) =>
+app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward) =>
 {
     if (enabled is bool on)
     {
         MRR.Devices.PhaseCorrection.Enabled = on;
         Console.WriteLine($"PhaseCorrection set to {on}");
     }
-    return Results.Ok(new { phaseCorrection = MRR.Devices.PhaseCorrection.Enabled, capturePhaseFrames = MRR.Devices.PhaseFrames.Enabled });
+    if (forward is bool fwd)
+    {
+        MRR.Devices.PhaseCorrection.ForwardEnabled = fwd;
+        Console.WriteLine($"PhaseCorrection forward set to {fwd}");
+    }
+    return Results.Ok(new
+    {
+        phaseCorrection = MRR.Devices.PhaseCorrection.Enabled,
+        forward = MRR.Devices.PhaseCorrection.ForwardEnabled,
+        capturePhaseFrames = MRR.Devices.PhaseFrames.Enabled,
+    });
+});
+
+// Game moves: drive-heading compensation and the per-move log (MRR.Devices.RobotConnection,
+// MRR.Devices.MoveLog). Without parameters it just reports the current settings.
+app.MapGet("/api/settings/movement", (bool? compensate, bool? log) =>
+{
+    if (compensate is bool c)
+    {
+        MRR.Devices.RobotConnection.CompensateDriveHeading = c;
+        Console.WriteLine($"CompensateDriveHeading set to {c}");
+    }
+    if (log is bool l)
+    {
+        MRR.Devices.MoveLog.Enabled = l;
+        Console.WriteLine($"LogMoves set to {l}");
+    }
+    return Results.Ok(new { compensateDriveHeading = MRR.Devices.RobotConnection.CompensateDriveHeading, logMoves = MRR.Devices.MoveLog.Enabled });
 });
 
 // One camera frame from every robot at the end of each phase (MRR.Devices.PhaseFrames).
@@ -446,7 +479,7 @@ app.MapGet("/api/robot/look/{robotId:int}", async (int robotId, DataService data
         return Results.Problem($"Could not connect to robot {robotId}");
 
     var (analysis, plausible, planned, seams) = await robot.LookAsync();
-    var offset = MRR.Devices.CameraCalibration.Get(robot.Connection?.Hostname);
+    var offset = MRR.Devices.PhaseCorrection.OffsetFor(robot.Connection?.Hostname);
     // Positions come from the database: AllPlayers only holds the robot connections.
     var states = dataService.GetPlayerStatesFromDB();
     var state = states.FirstOrDefault(s => s.ID == robotId);

@@ -17,6 +17,38 @@ each nudge" subsections.
   106 of 725 frames (median 1.3 mm): find out why. Also run the full test suite (only the 41 seam/correction/
   calibration tests were run after the last change).
 
+**2026-12-07:** forward nudges got their own switch, **off by default** (`GridAlignment:PhaseCorrectionForward`,
+`/api/settings/phase-correction?forward=true`): forward is still measured and logged (`ahead_mm`). The next game runs
+with it off, to check the cross-seam readings in play before acting on them.
+
+**2026-12-07, owner's decision:** no per-robot camera calibration. The cameras are mounted identically, and the
+calibrations differed between robots no more than between two hand placements of one robot, so every robot now uses
+one shared offset of zero (`PhaseCorrection.UseCalibration`, `GridAlignment:UseCameraCalibration`, default false;
+the calibration code stays). Heading correction now runs for every robot. Forward has no reference without a
+calibration, so it is measured and logged only; a single shared forward reference can be set from game data later.
+
+**Game 2026-12-07 (15 turns, Align on, shared zero offset, forward measured only):** 38 checks right after a nudge:
+robots moved a median 1.02x what was asked (80% within 0.76-1.16x), always the right way, ending a median 2.2 mm
+(max 5.8) from center. So `PhaseCorrection.NudgeGain` is now 1.0 (was 0.8); not yet deployed. No player waited (60
+phases); 29 readings skipped for a robot directly ahead, 2 robots off the board left alone; heading median 0.6°, 90%
+within 2.0° with no calibration; forward readings median 104.2 mm (80% within 96-115). Next decision: a shared forward
+reference (e.g. 104 mm from game data) and switching forward nudges on.
+
+**Built 2026-12-07 after that game (not deployed, uncommitted, 278 tests pass):**
+- Forward nudges **on** (`GridAlignment:PhaseCorrectionForward: true`) against one shared reference of **104 mm**
+  (`GridAlignment:SharedForwardReferenceMm`, the median of that game's readings).
+- **Drive-heading compensation** (`MovePlanner.DriveAngle`, used in `RobotConnection.MoveAndWaitAsync`): each game
+  move's drive angle is sent minus the body's heading error against the heading-hold reference, capped at 3°, so a
+  slightly turned robot still travels along the board. Off with `Movement:CompensateDriveHeading: false` or
+  `/api/settings/movement?compensate=false`. The old unused `set_pose(-target)` before each move is gone.
+- **Per-move log** `/home/mrr/images/phase/move-log.csv` (`MoveLog`, `Movement:LogMoves`): every move and turn with
+  the angle sent, compensation, IMU heading and odometry before/after, odometry along/across the intended direction.
+- Still 75 mm sent per 76.2 mm square (unchanged on purpose, one change at a time).
+
+**Next game:** deploy, Align on, play. Then compare with the 2026-12-07 game: sideways readings (does compensation
+cut them?), forward readings and the "check after nudge" lines for forward nudges (is 104 mm right?), and
+`move-log.csv` (which moves and turns produce the error).
+
 **Next, in order:**
 1. Look into the 106 frames where the C# and prototype forward readings differ (`tools/movement_review/`: run
    `seams/` and `study.py` + `single.py`, compare); fix or accept.

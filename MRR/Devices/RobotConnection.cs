@@ -519,7 +519,8 @@ namespace MRR.Devices
         // drive_speed 120, not 200: at 200 robots overshoot a 75 mm drive by 1-3 mm (different per robot)
         // with ~2 mm scatter; at 120 both robots tested matched within 0.2 mm, ~1 mm scatter, +0.15 s per
         // square (odometry readings, AIM-04 and AIM-07, 2026-11-28; ROBOT_MOVEMENT_DESIGN.md Phase 0 #7).
-        public Task MoveAsync(int distance, int angle, int final_heading = 0, int drive_speed = 120) =>
+        // angle: robot-relative degrees, fractional allowed (drive-heading compensation).
+        public Task MoveAsync(int distance, double angle, int final_heading = 0, int drive_speed = 120) =>
             SendCommandAsync(new
             {
                 cmd_id = "drive_for",
@@ -534,38 +535,40 @@ namespace MRR.Devices
         public Task SetPoseAsync(int x = 0, int y = 0) =>
             SendCommandAsync(new { cmd_id = "set_pose", x, y });
 
-        // Like MoveAsync but zeros odometry first, then verifies the robot
-        // actually traveled the expected distance after the move completes.
-
-        // distance is in squares, angle is direction
+        // A game move: `distance` squares in robot-relative direction `angle` (CreateCommands.TurnRobot's
+        // ValueB), aimed against the body's heading error, waited for, and logged (MoveLog).
         public async Task MoveAndWaitAsync(int distance, int angle)
         {
-            const int mmPerSquare = 76;
-            const int mmShortMove = mmPerSquare - 1;
+            // 75 mm is sent per square while a square (3" tile) is 76.2 mm: an old deliberate "1 mm short"
+            // setting, kept for now (ROBOT_MOVEMENT_DESIGN.md: distance is a separate decision).
+            const int mmShortMove = 75;
+            double nominal = RotationFunctions.Degrees(angle);
 
-            // set this to the target pose (not 0, 0)
-            // then adjust to the actual target after the move
+            // Direction: aim the drive against the body's heading error, so the robot travels along the
+            // board even when it is turned a little (MovePlanner.DriveAngle). Odometry is not touched:
+            // the old set_pose(-target) here only fed a calculation that was never used.
             var pre = await GetStatusAsync();
-            int preHeading = (int)Math.Round(pre.Robot.Heading);
-            preHeading = 0; // ignore heading for now, since the robot's odometry is not accurate enough to rely on it
+            bool hasStatus = pre.Robot.Battery > 0;   // 0 = the empty status GetStatusAsync returns with no socket
+            var (driveAngle, compensation) = hasStatus && CompensateDriveHeading
+                ? MovePlanner.DriveAngle(nominal, _targetHeading, pre.Robot.Heading)
+                : (nominal, 0.0);
 
-            var newDir = (RotationFunctions.Degrees(angle) + preHeading) * Math.PI / 180.0;
-            int newX_mm = (int)(distance * mmPerSquare * Math.Sin(newDir));
-            int newY_mm = (int)(distance * mmPerSquare * Math.Cos(newDir));
-            await SetPoseAsync(-newX_mm, -newY_mm);
-            //Console.WriteLine($"[MoveAndWait] angle={angle}, preHeading={preHeading}, newDir={newDir}, newX_mm={newX_mm}, newY_mm={newY_mm}");
-
-            // main move
-            //Console.WriteLine($"[MoveAndWait] MoveAsync(distance={distance * mmShortMove}, direction={RotationFunctions.Degrees(angle)}, preHeading={preHeading})");
-            await MoveAsync(distance * mmShortMove, RotationFunctions.Degrees(angle), preHeading);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            await MoveAsync(distance * mmShortMove, driveAngle);
 
             // wait for the move to complete
             var post = await WaitForStopAsync();
             SaveBattery(post.Robot.Battery);
-
-            // second move — angle is robot-relative, so subtract preHeading from world angle
-            int correctionAngle = (int)post.Robot.DirToOrigin - preHeading;
+            if (hasStatus && post.Robot.Battery > 0)
+                MoveLog.Write(new MoveLog.Entry(DateTime.Now, RobotID, Hostname, "move", distance, nominal, driveAngle,
+                    compensation, _targetHeading, pre, post, stopwatch.ElapsedMilliseconds));
         }
+
+        /// <summary>
+        /// Drive-heading compensation on game moves (MovePlanner.DriveAngle): Movement:CompensateDriveHeading,
+        /// GET /api/settings/movement. On by default since 2026-12-07.
+        /// </summary>
+        public static bool CompensateDriveHeading { get; set; } = true;
 
         /// <summary>
         /// Sets the heading-hold reference to the robot's current heading plus clockwiseCorrectionDeg:
@@ -629,11 +632,15 @@ namespace MRR.Devices
                 _targetHeading = null; // no reading: fall back to a plain turn and re-anchor next time
             }
 
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             await TurnAsync(angle);
 
             // wait for the turn to complete
             var post = await WaitForStopAsync();
             SaveBattery(post.Robot.Battery);
+            if (pre.Robot.Battery > 0 && post.Robot.Battery > 0)
+                MoveLog.Write(new MoveLog.Entry(DateTime.Now, RobotID, Hostname, "turn", direction, nominal, angle,
+                    angle - nominal, _targetHeading, pre, post, stopwatch.ElapsedMilliseconds));
         }
 
         /// <summary>

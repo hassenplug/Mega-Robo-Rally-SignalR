@@ -17,11 +17,46 @@ namespace MRR.Devices
     {
         public static bool Enabled { get; set; }
 
+        /// <summary>
+        /// Forward/back nudges (GridAlignment:PhaseCorrectionForward, /api/settings/phase-correction?forward=).
+        /// With it off, forward is still measured and logged, just not acted on. Switched on 2026-12-07 after
+        /// a game showed steady cross-seam readings and nudges that move what they are asked.
+        /// </summary>
+        public static bool ForwardEnabled { get; set; }
+
+        /// <summary>
+        /// Use the per-robot CameraCalibration offsets (GridAlignment:UseCameraCalibration). Off by default
+        /// since 2026-12-07: the cameras are mounted identically, and the calibrations' spread between
+        /// robots (-1.7..+0.3 degrees, -2.7..+2.4 mm) was no larger than re-placing one robot by hand (up to
+        /// 2.6 degrees, 7 mm), so they measured the hand placement, not the camera. Every robot then uses
+        /// SharedOffset: no heading or sideways offset, and the shared forward reference.
+        /// </summary>
+        public static bool UseCalibration { get; set; }
+
+        /// <summary>
+        /// The offset every robot uses without calibration: no heading or sideways offset, and the shared
+        /// forward reference: the cross-seam distance of a centered robot, AheadMm (GridAlignment:
+        /// SharedForwardReferenceMm). 104 mm is the median of the 2026-12-07 game's 181 trusted readings
+        /// (80% within 96-115 mm), so it assumes robots were centered forward-to-back on average, as they
+        /// were sideways; the after-nudge checks will show if it is off.
+        /// </summary>
+        public static CameraCalibration.Offset SharedOffset { get; private set; } = new(0, 0, 0, DateTime.MinValue, 104);
+
+        public static double? SharedForwardReferenceMm
+        {
+            get => SharedOffset.AheadMm;
+            set => SharedOffset = SharedOffset with { AheadMm = value };
+        }
+
+        /// <summary>The offset a robot's readings are corrected with.</summary>
+        public static CameraCalibration.Offset OffsetFor(string? hostname) =>
+            UseCalibration ? CameraCalibration.Get(hostname) ?? SharedOffset : SharedOffset;
+
         public const double ThresholdMm = 8;
         public const double MaxReadingMm = 20;
-        // Small drives seem to overshoot (2-4 mm alignment nudges moved ~1.4x what was asked), so
-        // ask for less; whatever is left is seen and corrected at the end of the next phase.
-        public const double NudgeGain = 0.8;
+        // Nudge the full reading: in the 2026-12-07 game, 38 checks right after a nudge showed robots move
+        // a median 1.02x what is asked (80% within 0.76-1.16x), so the earlier 0.8 left them ~2 mm short.
+        public const double NudgeGain = 1.0;
         public const int NudgeSpeed = 50;
         // A heading this far off is not believed at all: it means the reading is wrong.
         public const double MaxYawDeg = 10;
@@ -59,7 +94,8 @@ namespace MRR.Devices
             // Forward needs the robot's own centered distance from a calibration made since 2026-12-06.
             double? forward = seams.AheadMm is double z && offset?.AheadMm is double z0 ? z - z0 : null;
             int forwardNudge = 0;
-            if (forward is double fwd) forwardNudge = Correction(fwd, $"forward {fwd:+0.0;-0.0} mm", "forward", "back", notes);
+            if (forward is double fwd && !ForwardEnabled) notes.Add($"forward {fwd:+0.0;-0.0} mm (measured only)");
+            else if (forward is double fwd2) forwardNudge = Correction(fwd2, $"forward {fwd2:+0.0;-0.0} mm", "forward", "back", notes);
             else notes.Add(offset?.AheadMm == null ? "forward not used (no forward calibration)" : "forward not used (no cross seam)");
 
             double? heading = offset != null ? yaw : null;
@@ -67,7 +103,7 @@ namespace MRR.Devices
             return new Plan(nudge, forwardNudge, heading, side, forward, yaw, string.Join("; ", notes));
         }
 
-        // A drive of 80% of `error` (positive = toward `plus`) when it is 8-20 mm; otherwise none.
+        // A drive of NudgeGain x `error` (positive = toward `plus`) when it is 8-20 mm; otherwise none.
         private static int Correction(double error, string reading, string plus, string minus, List<string> notes)
         {
             if (Math.Abs(error) < ThresholdMm) { notes.Add($"{reading}, within {ThresholdMm} mm"); return 0; }

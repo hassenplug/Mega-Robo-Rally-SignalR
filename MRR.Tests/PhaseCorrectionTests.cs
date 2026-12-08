@@ -8,6 +8,9 @@ namespace MRR.Tests;
 /// </summary>
 public class PhaseCorrectionTests
 {
+    // Forward nudges are switched off by default; these tests cover them switched on, except where noted.
+    public PhaseCorrectionTests() => PhaseCorrection.ForwardEnabled = true;
+
     // A reading with this heading error and sideways offset, camera 46 mm up.
     private static SeamAnalysis Reading(double yawDeg, double sideMm, bool trusted = true) => new()
     {
@@ -49,10 +52,10 @@ public class PhaseCorrectionTests
     }
 
     [Theory]
-    [InlineData(10, -8)]    // 10 mm right of center: 80% of it, to the left
-    [InlineData(-10, 8)]
-    [InlineData(-8, 6)]
-    [InlineData(20, -16)]
+    [InlineData(10, -10)]   // 10 mm right of center: all of it, to the left
+    [InlineData(-10, 10)]
+    [InlineData(-8, 8)]
+    [InlineData(20, -20)]
     public void Offsets8To20Mm_AreNudgedBack(double side, int nudge)
     {
         Assert.Equal(nudge, PhaseCorrection.PlanFor(Reading(0, side), null, false).NudgeMm);
@@ -90,8 +93,8 @@ public class PhaseCorrectionTests
     }
 
     [Theory]
-    [InlineData(113, 8)]     // 10 mm further back than when calibrated: 80% of it, forward
-    [InlineData(93, -8)]     // 10 mm too far forward: back
+    [InlineData(113, 10)]    // 10 mm further back than when calibrated: forward
+    [InlineData(93, -10)]    // 10 mm too far forward: back
     [InlineData(107, 0)]     // within 8 mm
     [InlineData(130, 0)]     // over 20 mm: left for the GM
     public void Forward_IsCorrectedAgainstTheCalibratedDistance(double ahead, int nudge)
@@ -123,8 +126,34 @@ public class PhaseCorrectionTests
     public void SidewaysAndForward_CanBothBeNudged()
     {
         var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 12), 93), Offset(0, 0, aheadMm: 103), false);
-        Assert.Equal(-10, plan.NudgeMm);
-        Assert.Equal(-8, plan.ForwardNudgeMm);
+        Assert.Equal(-12, plan.NudgeMm);
+        Assert.Equal(-10, plan.ForwardNudgeMm);
+    }
+
+    [Fact]
+    public void Forward_IsOnlyMeasuredWhenSwitchedOff()
+    {
+        PhaseCorrection.ForwardEnabled = false;
+        try
+        {
+            var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 0), 113), Offset(0, 0, aheadMm: 103), false);
+            Assert.Equal(0, plan.ForwardNudgeMm);
+            Assert.Equal(10.0, plan.ForwardMm!.Value, 6);   // still measured and logged
+            Assert.Contains("measured only", plan.Reason);
+        }
+        finally { PhaseCorrection.ForwardEnabled = true; }
+    }
+
+    [Fact]
+    public void WithoutCalibration_EveryRobotGetsTheSharedOffset_AndHeadingIsUsed()
+    {
+        PhaseCorrection.UseCalibration = false;
+        var offset = PhaseCorrection.OffsetFor("AIM-ANY");
+        Assert.Same(PhaseCorrection.SharedOffset, offset);
+        var plan = PhaseCorrection.PlanFor(Reading(2.0, 0), offset, false);
+        Assert.Equal(2.0, plan.HeadingCorrectionDeg!.Value, 6);
+        Assert.Equal(104.0, offset.AheadMm);   // the shared forward reference
+        Assert.Equal(10, PhaseCorrection.PlanFor(WithAhead(Reading(0, 0), 114), offset, false).ForwardNudgeMm);
     }
 
     [Fact]

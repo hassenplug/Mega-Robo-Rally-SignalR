@@ -143,4 +143,38 @@ public class MovePlannerTests
         Assert.InRange(ty!.Value - y, 0, 0.03 * MovePlanner.MmPerSquare + 0.5);
         Near(8 * MovePlanner.MmPerSquare, ty.Value);
     }
+
+    // ── Drive-heading compensation and along/across (2026-12-07) ──
+
+    [Theory]
+    [InlineData(0, 90, 91.5, -1.5, 1.5)]    // body 1.5 degrees clockwise of where it should be: aim 1.5 left
+    [InlineData(90, 180, 179.0, 91.0, -1.0)] // strafing right with the body 1 degree counterclockwise
+    [InlineData(0, 0, 359.2, 0.8, -0.8)]     // across 0/360
+    [InlineData(180, 270, 275.0, 177.0, 3.0)] // 5 degrees off: capped at 3
+    public void DriveAngle_CancelsTheHeadingError(double nominal, double target, double heading, double angle, double comp)
+    {
+        var (a, c) = MovePlanner.DriveAngle(nominal, target, heading);
+        Assert.Equal(angle, a, 6);
+        Assert.Equal(comp, c, 6);
+    }
+
+    [Theory]
+    [InlineData(null, 93.0)]   // no reference yet
+    [InlineData(90.0, 105.0)]  // 15 degrees off: moved by hand, the next turn re-anchors
+    public void DriveAngle_LeavesTheMoveAlone(double? target, double heading)
+    {
+        Assert.Equal((90.0, 0.0), MovePlanner.DriveAngle(90, target, heading));
+    }
+
+    [Theory]
+    [InlineData(0, 10, 0, 10, 0)]     // heading 0 = +y: all along
+    [InlineData(10, 0, 90, 10, 0)]    // heading 90 = +x
+    [InlineData(2, 10, 0, 10, 2)]     // drifted 2 mm to the right of travel
+    [InlineData(-10, 0, 0, 0, -10)]   // straight left of a robot facing 0
+    public void AlongAcross_SplitsOdometry(double dx, double dy, double direction, double along, double across)
+    {
+        var (al, ac) = MovePlanner.AlongAcross(dx, dy, direction);
+        Assert.Equal(along, al, 6);
+        Assert.Equal(across, ac, 6);
+    }
 }
