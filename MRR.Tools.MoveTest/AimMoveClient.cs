@@ -101,6 +101,37 @@ public sealed class AimMoveClient : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// One camera frame, as the game's RobotConnection.GetCameraImageAsync takes it: a new ws_img
+    /// socket, send 0x01, read one message. Returns null on timeout or no data.
+    /// </summary>
+    public async Task<byte[]?> GetCameraImageAsync(int timeoutMs = 5000)
+    {
+        using var ws = new ClientWebSocket();
+        using var cts = new CancellationTokenSource(timeoutMs);
+        try
+        {
+            await ws.ConnectAsync(new Uri($"ws://{_host}:80/ws_img"), cts.Token);
+            await ws.SendAsync(new byte[] { 0x01 }, WebSocketMessageType.Binary, true, cts.Token);
+            using var data = new MemoryStream();
+            var buffer = new byte[65536];
+            while (ws.State == WebSocketState.Open)
+            {
+                WebSocketReceiveResult result;
+                try { result = await ws.ReceiveAsync(buffer, cts.Token); }
+                catch (WebSocketException) { break; } // the robot closes without a close frame after one frame
+                if (result.MessageType == WebSocketMessageType.Close) break;
+                data.Write(buffer, 0, result.Count);
+                if (result.EndOfMessage) break;
+            }
+            return data.Length > 0 ? data.ToArray() : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The game's StopAsync: drive at speed 0.</summary>
     public Task<string> StopAsync() =>
         SendAsync(new { cmd_id = "drive", angle = 0.0, speed = 0.0, stacking_type = 0 });

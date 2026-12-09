@@ -3,7 +3,7 @@ namespace MRR.Devices
     /// <summary>
     /// Correction once per phase (ROBOT_MOVEMENT_DESIGN.md, "Correction once per phase"). From the
     /// frame PhaseFrames takes at the end of each phase, while every robot is stopped: a robot the
-    /// seams show 8-20 mm off sideways gets one straight sideways nudge, one 8-20 mm off forward/back
+    /// seams show 5-20 mm off sideways gets one straight sideways nudge, one 5-20 mm off forward/back
     /// (since 2026-12-06, robots calibrated since then) one straight forward/back nudge, and a robot whose camera has
     /// been calibrated gets its heading-hold reference set to the heading the board says it should
     /// have (no motion; its next turn takes the error out). On by default since 2026-12-07: GM menu "Align",
@@ -52,7 +52,10 @@ namespace MRR.Devices
         public static CameraCalibration.Offset OffsetFor(string? hostname) =>
             UseCalibration ? CameraCalibration.Get(hostname) ?? SharedOffset : SharedOffset;
 
-        public const double ThresholdMm = 8;
+        // 5 mm since 2026-12-08 (was 8): nudges proved accurate (2026-12-08 game: 1.01x asked sideways, 0.99x
+        // forward, 0.5-1 mm left over), and the remaining sideways error is slip that is new each phase. At 5 mm
+        // that game would have nudged 79 of 206 readings instead of 43; players never waited at 8 mm.
+        public const double ThresholdMm = 5;
         public const double MaxReadingMm = 20;
         // Nudge the full reading: in the 2026-12-07 game, 38 checks right after a nudge showed robots move
         // a median 1.02x what is asked (80% within 0.76-1.16x), so the earlier 0.8 left them ~2 mm short.
@@ -103,7 +106,7 @@ namespace MRR.Devices
             return new Plan(nudge, forwardNudge, heading, side, forward, yaw, string.Join("; ", notes));
         }
 
-        // A drive of NudgeGain x `error` (positive = toward `plus`) when it is 8-20 mm; otherwise none.
+        // A drive of NudgeGain x `error` (positive = toward `plus`) when it is ThresholdMm-MaxReadingMm; otherwise none.
         private static int Correction(double error, string reading, string plus, string minus, List<string> notes)
         {
             if (Math.Abs(error) < ThresholdMm) { notes.Add($"{reading}, within {ThresholdMm} mm"); return 0; }

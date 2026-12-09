@@ -44,8 +44,8 @@ public class PhaseCorrectionTests
     }
 
     [Theory]
-    [InlineData(5)]
-    [InlineData(-7.5)]
+    [InlineData(4.9)]
+    [InlineData(-4.5)]
     public void SmallOffsets_AreLeftAlone(double side)
     {
         Assert.Equal(0, PhaseCorrection.PlanFor(Reading(0, side), null, false).NudgeMm);
@@ -55,8 +55,10 @@ public class PhaseCorrectionTests
     [InlineData(10, -10)]   // 10 mm right of center: all of it, to the left
     [InlineData(-10, 10)]
     [InlineData(-8, 8)]
+    [InlineData(5.2, -5)]
+    [InlineData(-6.4, 6)]
     [InlineData(20, -20)]
-    public void Offsets8To20Mm_AreNudgedBack(double side, int nudge)
+    public void Offsets5To20Mm_AreNudgedBack(double side, int nudge)
     {
         Assert.Equal(nudge, PhaseCorrection.PlanFor(Reading(0, side), null, false).NudgeMm);
     }
@@ -80,10 +82,10 @@ public class PhaseCorrectionTests
     [Fact]
     public void CalibrationOffset_IsSubtractedFromSideways()
     {
-        // 10 mm by the camera, but this camera reads 4 mm right of where the robot really is: 6 mm, left alone.
-        var plan = PhaseCorrection.PlanFor(Reading(0, 10), Offset(0, 4), false);
+        // 8 mm by the camera, but this camera reads 4 mm right of where the robot really is: 4 mm, left alone.
+        var plan = PhaseCorrection.PlanFor(Reading(0, 8), Offset(0, 4), false);
         Assert.Equal(0, plan.NudgeMm);
-        Assert.Equal(6.0, plan.SideMm!.Value, 6);
+        Assert.Equal(4.0, plan.SideMm!.Value, 6);
     }
 
     [Fact]
@@ -95,7 +97,7 @@ public class PhaseCorrectionTests
     [Theory]
     [InlineData(113, 10)]    // 10 mm further back than when calibrated: forward
     [InlineData(93, -10)]    // 10 mm too far forward: back
-    [InlineData(107, 0)]     // within 8 mm
+    [InlineData(107, 0)]     // within 5 mm
     [InlineData(130, 0)]     // over 20 mm: left for the GM
     public void Forward_IsCorrectedAgainstTheCalibratedDistance(double ahead, int nudge)
     {

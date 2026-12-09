@@ -42,6 +42,22 @@ public class SeamDetectorTests
         Assert.StartsWith(verdict, a.Verdict);
     }
 
+    // Forward distance to the cross seam (2026-12-08 evening game). The first two robots were ~25 mm too far
+    // forward; the old window (78-161 mm) missed their seam and read the next one, a square further
+    // (152.6 and 153.5). The third read the edge of a printed conveyor (121.0) instead of the seam just
+    // below it. Checked by eye.
+    [Theory]
+    [InlineData("T04_P1_Twitch_AIM-1AA57518_204317_804.jpg", 79.0)]
+    [InlineData("T15_P1_Hulk_X90_AIM-3A8A8B18_211754_551.jpg", 76.9)]
+    [InlineData("T16_P5_Spinbot_AIM-426E8118_205210_579.jpg", 89.4)]
+    public void CrossSeam_IsTheOneWithinHalfASquare(string file, double aheadMm)
+    {
+        var a = SeamDetector.Analyze(Frame(file));
+
+        Assert.True(a.Trusted, a.Verdict);
+        Assert.Equal(aheadMm, a.AheadMm!.Value, 1.0);
+    }
+
     [Fact]
     public void NotAnImage_NoReading()
     {

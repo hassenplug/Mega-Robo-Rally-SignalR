@@ -86,10 +86,13 @@ public static class SeamDetector
 
     // Forward position (2026-12-06, prototype on all 1618 game frames). Every AIM camera's focal length
     // came out 405-413 px at 640x480 (from pairs of cross seams one square apart, which need no lens
-    // constant); the cross seam is looked for near where one AheadNominalMm ahead would be, within
-    // AheadWindow of that distance. It was found on 725 of 736 trusted frames and matched the
-    // two-corner detector's corners within 4.4 px on 90% of the 206 frames both read (0.6 mm per px).
-    public const double FocalPx = 408, AheadNominalMm = 105, AheadWindow = 0.35;
+    // constant). It was found on 725 of 736 trusted frames and matched the two-corner detector's
+    // corners within 4.4 px on 90% of the 206 frames both read (0.6 mm per px).
+    // The seam taken is the one nearest AheadNominalMm, in mm, within half a square of it (2026-12-08;
+    // was within 35% of the pixel offset, 78-161 mm). Seams are a square apart, so only one can
+    // qualify. The old window cut off at 78 mm: a robot ~25 mm too far forward read the seam a square
+    // further, ~150 mm (10 such readings in the 2026-12-08 evening game, all left for the GM).
+    public const double FocalPx = 408, AheadNominalMm = 105, AheadWindowMm = SquareMm / 2;
     private const double CrossMinScore = 0.55, CrossInset = 0.12;
 
     // Everything below is tuned at half the camera's 640x480: a 320x240 frame.
@@ -136,13 +139,12 @@ public static class SeamDetector
 
     // The cross seam inside the robot's column (full resolution): rows where a thin, flat dark line
     // runs across most of the column between the two column seams (tilts up to +-0.06 tried), the
-    // strongest first; the one nearest where a seam AheadNominalMm ahead would be is taken.
+    // strongest first; the one nearest AheadNominalMm ahead (in mm, within half a square) is taken.
     private static SeamAnalysis WithCrossSeam(SeamAnalysis a, int[] luma)
     {
         int fw = 2 * W, fh = 2 * H;
         double vx = a.VanishingX * fw, vy = a.VanishingY * fh, bl = a.LeftSlope!.Value, br = a.RightSlope!.Value;
         double focalH = FocalPx * a.CameraHeightMm!.Value;          // row offset below the horizon = focalH / Z
-        double expected = focalH / AheadNominalMm;
 
         var flat = ThinDarkFlat(luma, fw, fh);
         var score = new double[fh];
@@ -169,16 +171,18 @@ public static class SeamDetector
             }
         }
 
-        // Strong rows, 6 px apart at least, then the one nearest the expected row within the window.
+        // Strong rows, 6 px apart at least, then the one nearest AheadNominalMm (in mm) within the window.
         var peaks = new List<int>();
         foreach (int y in Enumerable.Range(0, fh).Where(y => score[y] >= CrossMinScore).OrderByDescending(y => score[y]))
             if (peaks.All(p => Math.Abs(p - y) > 6)) peaks.Add(y);
         int? best = null;
+        double bestErr = double.MaxValue;
         foreach (int y in peaks)
         {
-            double off = y - vy;
-            if (Math.Abs(off - expected) > AheadWindow * expected) continue;
-            if (best == null || Math.Abs(off - expected) < Math.Abs(best.Value - vy - expected)) best = y;
+            if (y <= vy) continue;
+            double err = Math.Abs(focalH / (y - vy) - AheadNominalMm);
+            if (err > AheadWindowMm || err >= bestErr) continue;
+            best = y; bestErr = err;
         }
         return best is int row ? a with { CrossSeamY = (double)row / fh, AheadMm = focalH / (row - vy) } : a;
     }
