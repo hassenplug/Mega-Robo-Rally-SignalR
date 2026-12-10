@@ -1,6 +1,10 @@
 # GM Station: Waveshare ESP32-S3-Touch-AMOLED-2.06 as a handheld GM interface
 
-**Status: plan only (2026-12-10).** No firmware written, nothing run on a board. Facts about the
+**Status (2026-12-10): plan, plus M1 firmware written** in [`esp32-gm-station/`](../esp32-gm-station/README.md):
+read-only Home, Robots and Diagnostics screens, polling `/api/state`. It **compiles** (arduino-cli,
+esp32 core 3.3.11, Waveshare's pinned libraries); it has **never run on a board**, and its JSON parsing
+has not seen a real server response (no host C++ compiler was available to test it). M0's bench checks
+are listed in that README. Everything after M1 (§11) is not built. Facts about the
 board come from Waveshare's published pages (§1) and are marked where they were not stated.
 Facts about the GM screen come from reading [gmindex.html](../MRR/wwwroot/gmindex.html),
 [js/loadrobots.js](../MRR/wwwroot/js/loadrobots.js) and [Program.cs](../MRR/Program.cs).
@@ -303,8 +307,8 @@ sets the active tile to Home. No custom gesture handler is needed.
 
 ## 8. Possible additive server changes (none needed for v1)
 
-- `turn` in the `/api/state` payload: the broadcast has no turn counter (turn count only comes from
-  `/api/results`, after play). Useful on the Home header.
+- ~~`turn` in the payload~~ is not needed: `titlemsg` already reads "Turn N Phase P" plus any note
+  (`DataService.GetAllDataFromPlayers`), and Home shows it.
 - A `/api/cards/summary` (cards and Spam per robot in one call), if Show My Deck is wanted as a
   column instead of six calls.
 - A `rev` counter or ETag on `/api/state` so the device skips parsing an unchanged payload.
@@ -339,8 +343,8 @@ Nothing else is open. Questions will come from M0 (the measurements in §10).
 
 | # | Goal | Verified by |
 |---|---|---|
-| M0 | Bench bring-up: build Waveshare's example, display and touch work, joins the game Wi-Fi; fetch and parse `/api/state` into PSRAM | Serial log of a real payload; time `/api/state` on the Pi during a game; confirm 2.4 GHz SSID; measure the board |
-| M1 | Read-only: header, tileview carousel, Home, Robots, Diagnostics, link-lost handling | Side-by-side with the GM page through a simulated game (Use Robots off); pull Wi-Fi and see it recover |
+| M0 | *(firmware for it exists, bench run pending)* Bench bring-up: build Waveshare's example, display and touch work, joins the game Wi-Fi; fetch and parse `/api/state` into PSRAM | Serial log of a real payload; time `/api/state` on the Pi during a game; confirm 2.4 GHz SSID; measure the board |
+| M1 | *(written and compiled 2026-12-10, not run)* Read-only: header, tileview carousel, Home, Robots, Diagnostics, link-lost handling | Side-by-side with the GM page through a simulated game (Use Robots off); pull Wi-Fi and see it recover |
 | M2 | Actions: attention strip (message), Next State, End Game, Start, robot sheet (connect, Sit Out, Computer level) | Each action produces the same state change as the GM page; no double-fire on a double tap |
 | M3 | Contextual screens: Setup (with Fill with Computers), Results, Board; auto-jump on state change | Run a full game start to finish and End Game |
 | M4 | Dim/wake, alerts, device battery, Diagnostics toggles and timing table | A long session; check dimming and wake on an attention item |
