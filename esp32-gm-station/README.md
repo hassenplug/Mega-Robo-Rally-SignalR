@@ -3,12 +3,33 @@
 A handheld GM display: joins the game WiFi, polls the game server, and shows the GM page's
 information as swipeable screens. Design and decisions: [../documents/GM_STATION_DESIGN.md](../documents/GM_STATION_DESIGN.md).
 
-**Status (2026-12-10): version M1, read-only. It compiles; it has never run on a board.**
-Screens built: Home, Robots, Diagnostics. Not built yet: Game (Next State / End Game / Start),
-the robot sheet (connect, Sit Out, computer level), Setup, Results, Board, dimming, alerts
-(design doc §11, M2 onward). It has no way to change anything on the server yet.
+**Status (2026-12-10): version M2. It compiles and runs on the board (Home shows live data); its
+actions have not been tried against a real server yet.** Screens, in swipe order (the last wraps to
+Home): Home, Robots, Game, Standings (ranking by flags, from `/api/results`), Diagnostics, plus the
+Player messages panel and the robot sheet. Not built yet: Setup (Fill with Computers), Results, Board,
+dimming, alerts, Diagnostics settings (design doc §11, M3 onward).
 
-## What it does
+## What it does (actions, M2)
+
+Every action is a plain GET on the game server, the same call the GM page makes, sent from its own task
+so a slow one (connecting a robot) never stalls the data. The result shows as a toast ("Next State:
+done" / "failed"). While the data is stale (link dot red), actions are refused with "No connection".
+
+| Where | Control | How | Server call |
+|---|---|---|---|
+| Game | **Next State** | tap, then tap again within 2.5 s (hidden in state 1) | `/api/state/nextstate` |
+| Game | **End Game** | hold 0.8 s | `/api/state/endgame` |
+| Game (no game running) | game list + **Start** | pick, then hold 0.8 s | `/api/state/startgame/{id}`; list from `/api/gamedata` |
+| Robots | **Connect all** / **Disconnect all** | tap / hold | `/api/robot/connect/all`, `/disconnect/all` |
+| Robots, tap a robot | **Connect / Disconnect** | tap | `/api/robot/connect/{id}`, `/disconnect/{id}` |
+| robot sheet | **Sit Out** (game running only) | tap | `/api/player/7/{id}/0/0` |
+| robot sheet | **Computer player** None to Expert | tap a level | `/api/robot/computer/{id}/{level}` |
+| header badge `!n` | **Player messages**, tap one to confirm | tap | `/api/player/3/{id}/0/0` |
+
+A short tap on a hold button only shows "Hold to confirm". Home and the Game screen's "waiting on"
+list (state 4 only) are read-only.
+
+## What it shows
 
 - Polls `GET /api/state` about every second (read-only, no SignalR broadcast) from a network task
   on core 0; LVGL runs on core 1, so a dead server never freezes touch.
@@ -50,8 +71,8 @@ Or with `arduino-cli`:
 arduino-cli compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=32M,PSRAM=opi,PartitionScheme=app5M_little24M_32MB esp32-gm-station
 ```
 
-Last build (2026-12-10, arduino-cli 1.6.0): 1,481,047 bytes, 31 % of the 4.7 MB app partition; 59 KB
-(18 %) static RAM. Warnings only inside the vendor libraries. If you use arduino-cli from Git Bash on
+Last build (2026-12-10, arduino-cli 1.6.0, version M2): 1,574,187 bytes, 33 % of the 4.7 MB app
+partition; 61 KB (18 %) static RAM. Warnings only inside the vendor libraries. If you use arduino-cli from Git Bash on
 Windows, put Windows-style paths (`C:/...`) in its YAML config: the Windows executable reads
 `/c/...` as `C:\c\...`.
 
@@ -75,11 +96,24 @@ Upload over USB-C. To enter download mode: hold BOOT while powering on (or while
    calls `power.begin()`; this firmware does (standard XPowersLib). If it reads "no battery" with a
    battery plugged in, that is the first thing to check.
 7. Measure: board size in mm, whether the speaker is fitted, battery runtime.
+8. **Actions, one at a time, against a simulated game (Use Robots off), comparing with the GM page:**
+   - Next State: one tap only arms it (yellow); the second tap advances; no double-fire.
+   - End Game and Start: a tap shows "Hold to confirm"; a 0.8 s hold acts. Does the long press still
+     fire when the finger moves slightly? Does a swipe that starts on the button cancel it?
+   - The game list fills the dropdown (it is requested when the app starts, when the Game screen is
+     opened with no game running, and when a game stops). Is the open list readable?
+   - Robot sheet: Connect/Disconnect (the button follows the robot's state), Sit Out (state 4+ only;
+     shows the tapped value for 3 s), each computer level (highlighted when set).
+   - Player messages: the `!n` badge appears when a robot has a message; confirming clears it;
+     the panel closes itself when none are left.
+   - Unplug the Pi or WiFi: the dim "No data" overlay appears, a tap on any action says "No connection".
+9. Things the plan flagged to verify: how computers and shut-down robots count in the "n of m ready"
+   figure (state 4, from `StatusID`).
 
 ## Known gaps in this version
 
-- No actions at all (read-only), no dimming/sleep, no alerts beyond the badge.
-- Screens that appear only in some game states (Setup, Results, Board) are not built.
+- No dimming/sleep and no alerts beyond the badge.
+- Setup (state 1, Fill with Computers), Results and Board are not built.
 - Up to six robots are shown; extra robots in the payload are ignored.
 - Robot names are assumed ASCII.
 - The screen never turns off; AMOLED burn-in mitigation (dimming) is planned for M4.

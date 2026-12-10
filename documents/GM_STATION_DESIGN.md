@@ -1,10 +1,11 @@
 # GM Station: Waveshare ESP32-S3-Touch-AMOLED-2.06 as a handheld GM interface
 
-**Status (2026-12-10): plan, plus M1 firmware written** in [`esp32-gm-station/`](../esp32-gm-station/README.md):
-read-only Home, Robots and Diagnostics screens, polling `/api/state`. It **compiles** (arduino-cli,
-esp32 core 3.3.11, Waveshare's pinned libraries); it has **never run on a board**, and its JSON parsing
-has not seen a real server response (no host C++ compiler was available to test it). M0's bench checks
-are listed in that README. Everything after M1 (§11) is not built. Facts about the
+**Status (2026-12-10): plan, plus M1 and M2 firmware written** in [`esp32-gm-station/`](../esp32-gm-station/README.md):
+Home, Robots, Game and Diagnostics screens, polling `/api/state`, and the GM's actions (Next State,
+End Game, Start, robot connect / Sit Out / computer level, confirm player messages). It **compiles**
+(arduino-cli, esp32 core 3.3.11, Waveshare's pinned libraries); it has **never run on a board**, and
+its JSON parsing and actions have not met a real server (no host C++ compiler was available to test
+them). M0's bench checks are listed in that README. Everything after M2 (§11) is not built. Facts about the
 board come from Waveshare's published pages (§1) and are marked where they were not stated.
 Facts about the GM screen come from reading [gmindex.html](../MRR/wwwroot/gmindex.html),
 [js/loadrobots.js](../MRR/wwwroot/js/loadrobots.js) and [Program.cs](../MRR/Program.cs).
@@ -162,7 +163,7 @@ Legend: **Keep** = same content, **Change** = reshaped for a 410×502 screen, **
 | Robot table, Off view (connect dot, robot chip, F/E/C with flag-progress shading, status) | **Keep** → Home | The core glance. Six 56-px rows fit |
 | Game message `titlemsg` | **Keep** → Home, big | Tells the GM what the game is waiting for |
 | Tap message → Turn History | **Drop** | Dense table; stays on the Pi screen |
-| Player messages | **Change** → "needs attention" strip on Home, badge in the header | They block the game until confirmed, so they must be visible from any screen |
+| Player messages | **Change** → badge in the header (any screen) that opens a messages panel (M2; Home has no room for a strip) | They block the game until confirmed, so they must be visible from any screen |
 | Direction buttons (arrow, Set/Clear Direction) | **Drop** | Decided 2026-12-10: the GM does this once per game, after the game has begun, from the Pi screen |
 | Display > Robots (R/C, arrow, battery) | **Keep** → Robots screen | Same `/api/robot/info` call; add colour thresholds (≥50 % green, ≥20 % yellow, else red, as today) |
 | Robots menu: Connect all / Disconnect all | **Keep** → Robots screen | Hold-to-confirm for Disconnect |
@@ -209,14 +210,18 @@ Gestures, described by **finger movement** because "scroll" is ambiguous:
 
 | Finger | Does |
 |---|---|
-| Swipe left / right | Next / previous screen. No wrap-around; Home is the first screen |
+| Swipe left / right | Next / previous screen. A swipe left on the **last** screen's summary wraps to Home (added 2026-12-10; forward only: a swipe right on Home does nothing) |
 | Drag **up** (phone-style scroll down) | From the summary, open that screen's **detail** (level 1); inside detail, scroll |
 | Drag **down** (phone-style scroll up) | Inside detail, scroll back up; at the top of detail, back to the summary. On a summary it does nothing |
 | Tap the header | Go to **Home**. This is the only way Home is reached by touch (decided 2026-12-10: no "drag down on a summary goes Home" gesture) |
 
 Drag directions are as confirmed 2026-12-10: drag up for more, drag down to scroll back.
 
-Carousel order: **Home · Game · Robots · [contextual] · Diagnostics**. Contextual screens appear
+Carousel order: **Home · Robots · Game · Standings · [contextual] · Diagnostics** (Robots and Game
+swapped 2026-12-10). **Standings** (added 2026-12-10): place, robot and flags touched, one level, no
+detail. It polls `GET /api/results` every 3 s while shown and uses the server's own ordering (most
+flags, then who touched their last flag first, then seat), so it matches the GM Results view. Content stays at least 28 px in from the sides and bottom because the glass has large
+rounded corners (text near a corner was clipped on the first run). Contextual screens appear
 only when they apply, so the carousel never has more than six:
 
 - state 1 → **Setup** (and the carousel jumps to it once on entry, as the GM page does),
@@ -229,11 +234,12 @@ sets the active tile to Home. No custom gesture handler is needed.
 ## 6. Screens
 
 ### Home
-- **Summary:** `titlemsg` (two lines, wraps); an attention strip when anything needs the GM; then
-  six robot rows: connect dot (`ConnectStatusColor`), robot chip (`RobotColor`/`RobotColorFG`, "(CPU)"
+- **Summary:** `titlemsg` (two lines, wraps); then six robot rows: connect dot (`ConnectStatusColor`), robot chip (`RobotColor`/`RobotColorFG`, "(CPU)"
   when `Computer > 0`), `FlagEnergyCards` over a progress bar (`CurrentFlag / totalflags`), status chip
   (`StatusToShow` on `StatusColor`).
-- **Attention strip:** one row per robot with a `PlayerMsg`: tap → confirm (`/api/player/3/{id}`). No
+- **Messages:** changed in M2: six robot rows fill the screen, so there is no room for a strip. A red
+  `!n` badge in the header (any screen) opens a **Player messages** panel with one button per pending
+  `PlayerMsg`: tap → confirm (`/api/player/3/{id}/0/0`). The panel closes itself when none are left. No
   direction rows: setting directions stays on the Pi screen (§4).
 - **Detail:** per robot, seat/operator, priority, energy, card count, board position, hostname.
 - **Rebuild only on change:** the GM page only rebuilds message buttons when the set of messages
@@ -345,7 +351,7 @@ Nothing else is open. Questions will come from M0 (the measurements in §10).
 |---|---|---|
 | M0 | *(firmware for it exists, bench run pending)* Bench bring-up: build Waveshare's example, display and touch work, joins the game Wi-Fi; fetch and parse `/api/state` into PSRAM | Serial log of a real payload; time `/api/state` on the Pi during a game; confirm 2.4 GHz SSID; measure the board |
 | M1 | *(written and compiled 2026-12-10, not run)* Read-only: header, tileview carousel, Home, Robots, Diagnostics, link-lost handling | Side-by-side with the GM page through a simulated game (Use Robots off); pull Wi-Fi and see it recover |
-| M2 | Actions: attention strip (message), Next State, End Game, Start, robot sheet (connect, Sit Out, Computer level) | Each action produces the same state change as the GM page; no double-fire on a double tap |
+| M2 | *(written 2026-12-10, not run)* Actions: player-message panel, Next State, End Game, Start, robot sheet (connect, Sit Out, Computer level) | Each action produces the same state change as the GM page; no double-fire on a double tap |
 | M3 | Contextual screens: Setup (with Fill with Computers), Results, Board; auto-jump on state change | Run a full game start to finish and End Game |
 | M4 | Dim/wake, alerts, device battery, Diagnostics toggles and timing table | A long session; check dimming and wake on an attention item |
 | M5 | Later list: QR join screen, Align in the robot sheet, GM-picks-on-behalf; case/stand | |

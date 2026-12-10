@@ -4,6 +4,7 @@
 // Polling source (documents/GM_STATION_DESIGN.md section 3):
 //   GET /api/state       every POLL_INTERVAL_MS -- the same JSON as /api/alldata, no broadcast
 //   GET /api/robot/info  every 2 s, only while the Robots screen is showing
+//   GET /api/results     every 3 s, only while the Standings screen is showing
 #include "net.h"
 
 #include <WiFi.h>
@@ -11,13 +12,24 @@
 #include <ArduinoJson.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <freertos/queue.h>
 
 #include "config.h"   // copy config.example.h to config.h and edit (config.h is git-ignored)
 
 static Snapshot          g_snap;
 static LinkStats         g_link;
+static ActionResult      g_actionResult;
+static GameList          g_games;
+static Standings         g_stand;
 static SemaphoreHandle_t g_mtx;
+static QueueHandle_t     g_actionQueue;
 static volatile bool     g_wantInfo = false;
+static volatile bool     g_wantStand = false;
+static volatile bool     g_standNow = false;   // the Standings screen just opened: fetch at once
+static volatile bool     g_wantGames = false;
+static volatile bool     g_pollSoon = false;   // an action just finished: refresh the state now
+
+struct ActionMsg { char label[24]; char path[96]; };
 
 // ---- small helpers -----------------------------------------------------------------------------
 
@@ -43,7 +55,13 @@ static bool httpGet(const String& url, String& body, uint32_t& rtt) {
   if (!http.begin(url)) return false;
   uint32_t t0 = millis();
   int code = http.GET();
-  if (code != 200) { http.end(); return false; }
+  if (code != 200) {
+    // Log the first failure of a run and then every 10th, so the serial log shows why without flooding.
+    static uint32_t failures = 0;
+    if (failures++ % 10 == 0) Serial.printf("[net] GET %s failed: %d (%s)\n", url.c_str(), code, HTTPClient::errorToString(code).c_str());
+    http.end();
+    return false;
+  }
   body = http.getString();
   http.end();
   rtt = millis() - t0;
@@ -174,9 +192,112 @@ static void pollInfo() {
   xSemaphoreGive(g_mtx);
 }
 
+// ---- /api/results ------------------------------------------------------------------------------
+
+// The server does the ranking (DataService.GetGameResults); robots[] arrives already in order.
+static void pollStandings() {
+  static JsonDocument filter;
+  static bool built = false;
+  if (!built) {
+    built = true;
+    filter["played"] = true;
+    filter["totalFlags"] = true;
+    JsonObject r = filter["robots"][0].to<JsonObject>();
+    for (const char* k : {"place", "robotID", "name", "color", "colorFG", "flags", "computer"}) r[k] = true;
+  }
+
+  String body;
+  uint32_t rtt = 0;
+  if (!httpGet(baseUrl() + "/api/results", body, rtt)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body, DeserializationOption::Filter(filter))) return;
+
+  Standings tmp;
+  memset((void*)&tmp, 0, sizeof tmp);   // padding too, so memcmp below sees only real changes
+  tmp.valid = true;
+  tmp.played = doc["played"] | false;
+  tmp.totalFlags = doc["totalFlags"] | 0;
+  for (JsonObject r : doc["robots"].as<JsonArray>()) {
+    if (tmp.n >= MAX_ROBOTS) break;
+    StandingRow& s = tmp.rows[tmp.n++];
+    s.place = r["place"] | tmp.n;
+    s.id = r["robotID"] | 0;
+    copyStr(s.name, sizeof s.name, r["name"] | "");
+    s.color = hexColor(r["color"] | "", 0x808080);
+    s.fg = hexColor(r["colorFG"] | "", 0xFFFFFF);
+    s.flags = r["flags"] | 0;
+    s.computer = r["computer"] | 0;
+  }
+
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  uint32_t version = g_stand.version;
+  tmp.version = version;
+  if (memcmp(&tmp, &g_stand, sizeof tmp) != 0) { g_stand = tmp; g_stand.version = version + 1; }
+  xSemaphoreGive(g_mtx);
+}
+
+// ---- /api/gamedata -----------------------------------------------------------------------------
+
+// {"games":[{"GameDataID":1,"Description":"..."}, ...]}
+static bool pollGames() {
+  String body;
+  uint32_t rtt = 0;
+  if (!httpGet(baseUrl() + "/api/gamedata", body, rtt)) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return false;
+
+  GameList list;
+  for (JsonObject g : doc["games"].as<JsonArray>()) {
+    if (list.n >= MAX_GAMES) break;
+    list.g[list.n].id = g["GameDataID"] | 0;
+    copyStr(list.g[list.n].desc, sizeof list.g[list.n].desc, g["Description"] | "");
+    list.n++;
+  }
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  list.version = g_games.version + 1;
+  g_games = list;
+  xSemaphoreGive(g_mtx);
+  return true;
+}
+
+// ---- actions -----------------------------------------------------------------------------------
+
+static void actionTask(void*) {
+  for (;;) {
+    ActionMsg m;
+    if (xQueueReceive(g_actionQueue, &m, portMAX_DELAY) != pdTRUE) continue;
+
+    HTTPClient http;
+    http.setConnectTimeout(3000);
+    http.setTimeout(10000);   // connecting a robot can take several seconds
+    int code = -1;
+    if (http.begin(baseUrl() + m.path)) code = http.GET();
+    http.end();
+    Serial.printf("[net] action %s %s -> %d\n", m.label, m.path, code);
+
+    xSemaphoreTake(g_mtx, portMAX_DELAY);
+    g_actionResult.seq++;
+    g_actionResult.ok = code >= 200 && code < 300;
+    g_actionResult.code = code;
+    copyStr(g_actionResult.label, sizeof g_actionResult.label, m.label);
+    xSemaphoreGive(g_mtx);
+    g_pollSoon = true;
+  }
+}
+
 // ---- task --------------------------------------------------------------------------------------
 
 static void refreshWifiStats() {
+  // Log WiFi coming up or going down (once per change).
+  static int lastStatus = -1;
+  int status = WiFi.status();
+  if (status != lastStatus) {
+    lastStatus = status;
+    if (status == WL_CONNECTED)
+      Serial.printf("[net] WiFi up: ssid=%s ip=%s rssi=%d\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    else
+      Serial.printf("[net] WiFi status %d (not connected)\n", status);
+  }
   xSemaphoreTake(g_mtx, portMAX_DELAY);
   g_link.wifiUp = WiFi.status() == WL_CONNECTED;
   g_link.rssi = g_link.wifiUp ? WiFi.RSSI() : 0;
@@ -190,7 +311,7 @@ static void netTask(void*) {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   uint32_t wifiSince = millis();
-  uint32_t nextPoll = 0, nextInfo = 0, nextStats = 0;
+  uint32_t nextPoll = 0, nextInfo = 0, nextStats = 0, nextGames = 0, nextStand = 0;
 
   for (;;) {
     uint32_t now = millis();
@@ -204,6 +325,7 @@ static void netTask(void*) {
     }
     wifiSince = now;
 
+    if (g_pollSoon) { g_pollSoon = false; nextPoll = 0; }   // show the effect of an action at once
     if (now >= nextPoll) {
       bool ok = pollState();
       // Back off while the server is unreachable (1 s -> 5 s) so we do not hammer it.
@@ -214,6 +336,12 @@ static void netTask(void*) {
       nextPoll = millis() + interval;
     }
     if (g_wantInfo && now >= nextInfo) { pollInfo(); nextInfo = millis() + 2000; }
+    if (g_standNow) { g_standNow = false; nextStand = 0; }
+    if (g_wantStand && now >= nextStand) { pollStandings(); nextStand = millis() + 3000; }
+    if (g_wantGames && now >= nextGames) {
+      if (pollGames()) g_wantGames = false;
+      nextGames = millis() + 3000;   // on failure, try again in 3 s
+    }
 
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -223,7 +351,30 @@ static void netTask(void*) {
 
 void netBegin() {
   g_mtx = xSemaphoreCreateMutex();
+  g_actionQueue = xQueueCreate(6, sizeof(ActionMsg));
   xTaskCreatePinnedToCore(netTask, "net", 16384, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(actionTask, "act", 8192, nullptr, 1, nullptr, 0);
+}
+
+bool netAction(const char* label, const char* path) {
+  ActionMsg m;
+  copyStr(m.label, sizeof m.label, label);
+  copyStr(m.path, sizeof m.path, path);
+  return xQueueSend(g_actionQueue, &m, 0) == pdTRUE;
+}
+
+void netGetActionResult(ActionResult& out) {
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  out = g_actionResult;
+  xSemaphoreGive(g_mtx);
+}
+
+void netRequestGames() { g_wantGames = true; }
+
+void netGetGames(GameList& out) {
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  out = g_games;
+  xSemaphoreGive(g_mtx);
 }
 
 bool netGetSnapshot(Snapshot& out) {
@@ -240,3 +391,15 @@ void netGetLink(LinkStats& out) {
 }
 
 void netWantRobotInfo(bool on) { g_wantInfo = on; }
+
+void netWantStandings(bool on) {
+  if (on && !g_wantStand) g_standNow = true;
+  g_wantStand = on;
+}
+
+bool netGetStandings(Standings& out) {
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  out = g_stand;
+  xSemaphoreGive(g_mtx);
+  return out.valid;
+}

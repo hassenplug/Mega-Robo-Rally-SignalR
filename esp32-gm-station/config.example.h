@@ -9,7 +9,7 @@
 
 // The game server (the Raspberry Pi). Use an IP address: ".local" names usually do not resolve on
 // the ESP32. The port is the one in MRR/appsettings.json "Urls".
-#define SERVER_HOST "192.168.0.100"
+#define SERVER_HOST "192.168.2.100"   // the Pi on the Mega_Robo_Rally network (2026-12-10); check yours
 #define SERVER_PORT 5000
 
 // How often to ask the server for the current state (GET /api/state).

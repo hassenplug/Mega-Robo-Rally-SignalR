@@ -8,7 +8,9 @@
 constexpr int MAX_ROBOTS = 6;   // the game seats six; extra robots in the payload are ignored
 
 // MRR.Contracts tPlayerStatus / the GM page's constants (js/loadrobots.js).
+constexpr int CONNECT_STATUS_CONNECTING = 21; // Robots.ConnectStatusID: connecting (the GM page counts it as connected)
 constexpr int CONNECT_STATUS_CONNECTED = 22;  // Robots.ConnectStatusID: live socket to the robot
+constexpr int SHUT_DOWN_SIT_OUT = 5;          // Robots.ShutDown: set by the GM, shut down every turn until cleared
 constexpr int GAMESTATE_NO_GAME = 25;         // AllDataPayload.gamestate: no game running
 
 struct RobotView {
@@ -40,6 +42,26 @@ struct Snapshot {
   int      totalFlags = 0;
   int      nRobots = 0;
   RobotView robots[MAX_ROBOTS];
+};
+
+// One line of the Standings screen, from GET /api/results (already sorted the way the GM page's
+// Results view sorts: most flags touched, then who touched their last flag first, then seat).
+struct StandingRow {
+  int      place = 0;
+  int      id = 0;
+  char     name[24] = {};
+  uint32_t color = 0x808080, fg = 0xFFFFFF;
+  int      flags = 0;               // flags touched in all, over every lap
+  int      computer = 0;
+};
+
+struct Standings {
+  bool     valid = false;           // at least one good /api/results
+  bool     played = false;          // false until the first turn has run
+  uint32_t version = 0;             // bumps on every change
+  int      totalFlags = 0;          // flags per lap
+  int      n = 0;
+  StandingRow rows[MAX_ROBOTS];
 };
 
 struct LinkStats {
