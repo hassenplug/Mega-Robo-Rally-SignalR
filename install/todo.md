@@ -28,9 +28,12 @@ What to work on next, reordered by the user 2026-10-08.
   
 - [ ] **Robot grid alignment** (`GridAlignmentAgent.cs`; see
   [tools/ai_agent/grid_alignment_agent.md](../tools/ai_agent/grid_alignment_agent.md))
-  - Detection works on real AIM-07 frames (2026-10-29); the correction loop has never moved a robot.
-    - [ ] Deploy, then run `/api/robot/alignthis/{RobotID}` on one robot and check turn/strafe directions
-    - [ ] Re-measure `TargetPlusHeightNorm` from a hand-centered robot (0.575 is from an uncentered one)
+  - The correction loop has been run on several robots since 2026-11-01. 2026-11-28: local dark threshold,
+    perspective check, `Look`. 2026-11-29: games use the seam-based correction once per phase instead (GM menu
+    **Align**, off by default); see [ROBOT_MOVEMENT_DESIGN.md](../documents/ROBOT_MOVEMENT_DESIGN.md), "Correction once per phase".
+    - [ ] Calibrate each robot's camera: robot squared by hand on a plain tile, **Calibrate** on `align.html`
+    - [ ] Play a game with **Align** on; review `/home/mrr/images/phase/phase-log.csv` (do 8-20 mm nudges land? time per phase?)
+    - [ ] Re-measure `TargetPlusHeightNorm` from a hand-centered robot with **Look** on `align.html` (0.575 is from an uncentered one; manual alignment only)
     - [ ] Tune `LateralScaleMm`/`ForwardScaleMm`
   - `ws_img` wire format, tested on AIM-07 2026-10-29:
     - [x] `GridAlignmentAgent.ExtractImageBytes()` succeeds and `FindPluses` returns `Found=true` on a real board — raw JPEG, 640×480, one binary message per `0x01`

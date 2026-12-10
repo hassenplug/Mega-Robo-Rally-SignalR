@@ -46,6 +46,10 @@ public record PlusAnalysis(
     // File name (in GridAlignmentAgent.ImageDirectory) of the marked-up image this result came
     // from, or null if none was saved. Served by GET /api/robot/alignimage/{file}.
     public string? ImageFile { get; init; }
+
+    // Set by AlignAsync when this frame passed GridAlignmentAgent.IsPlausible and needed no
+    // correction: the robot is square and centered to the board as far as the camera can tell.
+    public bool Aligned { get; init; }
 }
 
 // One correction step, planned from one camera frame: a single drive_for in any direction
@@ -65,10 +69,14 @@ public static class GridAlignmentAgent
 {
     // ── Tunable constants ─────────────────────────────────────────────────────
 
-    // Pixels with (R+G+B)/3 below this fraction of the search region's median are treated as
-    // black. Relative, because camera exposure varies: on AIM-07 (2026-10-29) the floor's median
-    // was 103 with lines at 27-43 in one frame, and 161 with lines at 31-70 in a brighter one.
-    private const double DarkFractionOfMedian = 0.7;
+    // A pixel is black if its (R+G+B)/3 is below LocalDarkFraction of the mean brightness within
+    // LocalWindowNorm (fraction of width) of it. Local, not one cutoff for the frame, because the
+    // board is lit unevenly: on AIM-07 (2026-11-28) the middle of the floor was ~180 with the line
+    // there ~120, while the left was ~130 with its line ~63, so 0.7 x the frame median (92) missed
+    // the middle of the front line and alignment failed on a clean plain tile. Large uniformly dark
+    // areas (shadows, belts) are not "black" against themselves, only at their edges.
+    private const double LocalDarkFraction = 0.75;
+    private const double LocalWindowNorm   = 0.04;
 
     // Only rows below this fraction of the height are searched (0 = whole frame). The AIM
     // camera looks nearly straight ahead, so the front line sits just below the middle.
@@ -142,6 +150,20 @@ public static class GridAlignmentAgent
     // PlanMove adds this to the sideways correction so the pluses end up centered after the turn.
     private const double LateralShiftPerTurnDeg = -0.016;
 
+    // Plausibility of a detection (IsPlausible). On the real camera the board's horizon (the
+    // vanishing point's height) is fixed by the mount, and the two front corners are one square
+    // apart, so their spacing in the frame is proportional to their height below the horizon.
+    // Over 77 saved frames from 5 robots (2026-11-08 to 11-28), all 38 correct detections had the
+    // vanishing point at 0.17-0.20 of the height and spacing / (plus height - vanishing height) at
+    // 1.17-1.28; every false one (conveyor arrows, pit edges, gear teeth) had no vanishing point,
+    // one outside 0.15-0.24, or a ratio outside 1.10-1.35.
+    private const double MinHorizonNorm = 0.15, MaxHorizonNorm = 0.24;
+    private const double MinSpanRatio   = 1.10, MaxSpanRatio   = 1.35;
+    // A turned robot shows both as a front-line tilt and as a vanishing point off center, and the
+    // two agreed within 1.9° on every correct frame. Where one "plus" was really a point on a side
+    // line, they disagreed by 6.6-12.8° (4 frames that passed the checks above).
+    private const double MaxTiltDisagreementDeg = 4.0;
+
     // Where we want the two pluses to sit vertically in the frame (0=top, 1=bottom).
     // 0.575 is where they were in the first real AIM-07 frame (2026-10-29), with the robot
     // placed by hand but not confirmed centered -- re-measure from a hand-centered robot.
@@ -154,14 +176,18 @@ public static class GridAlignmentAgent
     // ── Main entry point ─────────────────────────────────────────────────────
 
     // Capture image → find pluses → one combined drive + turn (PlanMove) → repeat.
-    // Loops until aligned, the pluses are lost, or maxIterations is used up.
-    public static async Task<PlusAnalysis> AlignAsync(RobotConnection robot, int maxIterations = 10)
+    // Loops until aligned, the pluses are lost or implausible, or maxIterations is used up.
+    // A planned step bigger than maxDriveMm or maxTurnDeg is not made (the game passes 25 mm and
+    // 10°: a false detection must never yank a robot across its square). The result's Aligned is
+    // true when the last frame showed the robot square and centered.
+    public static async Task<PlusAnalysis> AlignAsync(RobotConnection robot, int maxIterations = 10,
+        double? maxDriveMm = null, double? maxTurnDeg = null, int cameraTimeoutMs = 5000)
     {
         var last = PlusAnalysis.NotFound;
 
         for (int i = 0; i < maxIterations; i++)
         {
-            var bytes = await robot.GetCameraImageAsync();
+            var bytes = await robot.GetCameraImageAsync(cameraTimeoutMs);
             if (bytes == null)
             {
                 Console.WriteLine($"[GridAlign] No image from {robot.Hostname}");
@@ -179,9 +205,23 @@ public static class GridAlignmentAgent
                 $"yaw={last.YawOffsetNorm:F3} pos={last.PositionOffsetNorm:F3} vp={last.HasVanishingPoint}");
 
             if (!last.Found) break;
+            if (!IsPlausible(last))
+            {
+                Console.WriteLine($"[GridAlign] iter={i} detection fails the perspective check; not moving");
+                break;
+            }
 
             var move = PlanMove(last);
-            if (move.IsNone) break;
+            if (move.IsNone)
+            {
+                last = last with { Aligned = true };
+                break;
+            }
+            if ((maxDriveMm is double maxMm && move.DriveMm > maxMm) || (maxTurnDeg is double maxDeg && Math.Abs(move.TurnDeg) > maxDeg))
+            {
+                Console.WriteLine($"[GridAlign] iter={i} move drive {move.DriveMm} mm, turn {move.TurnDeg:F1}° is over the limit; not moving");
+                break;
+            }
             Console.WriteLine($"[GridAlign] iter={i} move: drive {move.DriveMm} mm at {move.DriveAngleDeg}°, turn {move.TurnDeg:F2}°");
 
             // Drive first: when the robot is too close or off to one side, turning first can
@@ -217,6 +257,36 @@ public static class GridAlignmentAgent
         }
 
         return last;
+    }
+
+    // One frame, analyzed but not acted on: what the two-corner alignment sees and would do, and what
+    // the seams read (SeamDetector, used by the once-per-phase correction). Saves the same debug image
+    // as AlignAsync, with the seams drawn in cyan.
+    public static async Task<(PlusAnalysis Analysis, bool Plausible, AlignmentMove Planned, SeamAnalysis Seams)> LookAsync(RobotConnection robot)
+    {
+        var bytes = await robot.GetCameraImageAsync();
+        if (bytes == null) return (PlusAnalysis.NotFound, false, AlignmentMove.None, SeamAnalysis.None);
+        var imageData = ExtractImageBytes(bytes);
+        var analysis = FindPluses(imageData);
+        var seams = SeamDetector.Analyze(imageData);
+        analysis = analysis with { ImageFile = SaveDebugImages(imageData, robot.Hostname ?? "unknown", analysis, seams) };
+        bool plausible = analysis.Found && IsPlausible(analysis);
+        return (analysis, plausible, plausible ? PlanMove(analysis) : AlignmentMove.None, seams);
+    }
+
+    // Whether a detection looks like the real front corners of the robot's own square, judged by
+    // perspective (see MinHorizonNorm and MaxTiltDisagreementDeg). Needs the vanishing point, so frames without one (3 of 83
+    // on 2026-11-01, and all synthetic test frames) never count as plausible.
+    public static bool IsPlausible(PlusAnalysis a)
+    {
+        if (!a.HasVanishingPoint) return false;
+        if (a.VanishingY < MinHorizonNorm || a.VanishingY > MaxHorizonNorm) return false;
+        double below = a.MidY - a.VanishingY;
+        if (below <= 0) return false;
+        double ratio = (a.RightPlusX - a.LeftPlusX) / below;
+        if (ratio < MinSpanRatio || ratio > MaxSpanRatio) return false;
+        double turnFromVanishingDeg = a.YawOffsetNorm / -VanishingShiftPerTurnDeg;
+        return Math.Abs(a.TiltDeg - turnFromVanishingDeg) <= MaxTiltDisagreementDeg;
     }
 
     // The correction for one frame. Each of the three errors is corrected only if it is outside
@@ -285,26 +355,11 @@ public static class GridAlignmentAgent
             int top = (int)(h * SearchTopNorm);
             int third = w / 3;
 
-            var dark = new bool[w * h];
+            var dark = DarkMask(img, top);
             var thirdCounts = new int[3][] { new int[h], new int[h], new int[h] };
-            int darkBelow = DarkThreshold(img, top);
-
-            img.ProcessPixelRows(accessor =>
-            {
-                for (int y = top; y < h; y++)
-                {
-                    var row = accessor.GetRowSpan(y);
-                    for (int x = 0; x < w; x++)
-                    {
-                        var p = row[x];
-                        if ((p.R + p.G + p.B) / 3 < darkBelow)
-                        {
-                            dark[y * w + x] = true;
-                            thirdCounts[Math.Min(x / third, 2)][y]++;
-                        }
-                    }
-                }
-            });
+            for (int y = top; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    if (dark[y * w + x]) thirdCounts[Math.Min(x / third, 2)][y]++;
 
             // Pass 1: front line. Score each row by its weakest third, trying tilts up to
             // MaxTiltDeg (each third is looked up at the row the tilted line would cross it)
@@ -513,7 +568,7 @@ public static class GridAlignmentAgent
     // Save original image and an annotated copy (black pixels → red, found pluses → green)
     // to ImageDirectory. Both files share the same timestamp so they pair up in the listing.
     // Returns the annotated copy's file name, or null if saving failed.
-    private static string? SaveDebugImages(byte[] imageData, string hostname, PlusAnalysis analysis)
+    private static string? SaveDebugImages(byte[] imageData, string hostname, PlusAnalysis analysis, SeamAnalysis? seams = null)
     {
         try
         {
@@ -527,7 +582,7 @@ public static class GridAlignmentAgent
             using var img = Image.Load<Rgb24>(imageData);
             int w = img.Width, h = img.Height;
             int top = (int)(h * SearchTopNorm);
-            int darkBelow = DarkThreshold(img, top);
+            var dark = DarkMask(img, top);
             img.ProcessPixelRows(accessor =>
             {
                 for (int y = 0; y < h; y++)
@@ -541,9 +596,38 @@ public static class GridAlignmentAgent
                             var p = row[x];
                             row[x] = new Rgb24((byte)(p.R / 2), (byte)(p.G / 2), (byte)(p.B / 2));
                         }
-                        else if ((row[x].R + row[x].G + row[x].B) / 3 < darkBelow)
+                        else if (dark[y * w + x])
                         {
                             row[x] = new Rgb24(255, 0, 0);
+                        }
+                    }
+                }
+
+                // The seam reading: vanishing point and the robot's two column seams in cyan, and the
+                // cross seam used for forward/back in magenta, between them.
+                if (seams is { HasVanishingPoint: true })
+                {
+                    double vx = seams.VanishingX * w, vy = seams.VanishingY * h;
+                    if (seams.CrossSeamY is double cy && seams.LeftSlope is double cl && seams.RightSlope is double cr)
+                    {
+                        int row = (int)Math.Round(cy * h);
+                        int x0 = Math.Max(0, (int)(vx + cl * (row - vy))), x1 = Math.Min(w - 1, (int)(vx + cr * (row - vy)));
+                        for (int x = x0; x <= x1; x++)
+                            for (int t = -1; t <= 1; t++)
+                                if (row + t >= 0 && row + t < h) accessor.GetRowSpan(row + t)[x] = new Rgb24(255, 0, 255);
+                    }
+                    foreach (var slope in new[] { seams.LeftSlope, seams.RightSlope })
+                    {
+                        if (slope is not double b) continue;
+                        int steps = h;
+                        for (int k = 0; k <= steps; k++)
+                        {
+                            double y = vy + (h - vy) * k / steps, x = vx + b * (y - vy);
+                            for (int t = -1; t <= 1; t++)
+                            {
+                                int xi = (int)Math.Round(x) + t, yi = (int)Math.Round(y);
+                                if (xi >= 0 && xi < w && yi >= 0 && yi < h) accessor.GetRowSpan(yi)[xi] = new Rgb24(0, 255, 255);
+                            }
                         }
                     }
                 }
@@ -590,25 +674,55 @@ public static class GridAlignmentAgent
         }
     }
 
-    // Brightness below which a pixel counts as black: DarkFractionOfMedian of the median
-    // (R+G+B)/3 over rows top..bottom.
-    private static int DarkThreshold(Image<Rgb24> img, int top)
+    // Which pixels from row top down count as black: darker than LocalDarkFraction of the mean
+    // brightness in a square window of radius LocalWindowNorm x width around them (an integral
+    // image keeps this one pass). Rows above top are not marked, but feed the windows near top.
+    private static bool[] DarkMask(Image<Rgb24> img, int top)
     {
-        var histogram = new int[256];
-        int total = 0;
+        int w = img.Width, h = img.Height;
+        int r = Math.Max(2, (int)(w * LocalWindowNorm));
+        int y0 = Math.Max(0, top - r);
+        var gray = new int[w * h];
         img.ProcessPixelRows(accessor =>
         {
-            for (int y = top; y < accessor.Height; y++)
-                foreach (var p in accessor.GetRowSpan(y))
+            for (int y = y0; y < h; y++)
+            {
+                var row = accessor.GetRowSpan(y);
+                for (int x = 0; x < w; x++)
                 {
-                    histogram[(p.R + p.G + p.B) / 3]++;
-                    total++;
+                    var p = row[x];
+                    gray[y * w + x] = (p.R + p.G + p.B) / 3;
                 }
+            }
         });
-        int seen = 0, median = 0;
-        while (median < 255 && seen + histogram[median] < (total + 1) / 2)
-            seen += histogram[median++];
-        return (int)(median * DarkFractionOfMedian);
+
+        // sum[(y+1)*(w+1) + (x+1)] = total of gray over rows y0..y, columns 0..x.
+        int sw = w + 1;
+        var sum = new long[sw * (h + 1)];
+        for (int y = y0; y < h; y++)
+        {
+            long rowSum = 0;
+            for (int x = 0; x < w; x++)
+            {
+                rowSum += gray[y * w + x];
+                sum[(y + 1) * sw + x + 1] = sum[y * sw + x + 1] + rowSum;
+            }
+        }
+
+        var dark = new bool[w * h];
+        for (int y = top; y < h; y++)
+        {
+            int ya = Math.Max(y0, y - r), yb = Math.Min(h - 1, y + r);
+            for (int x = 0; x < w; x++)
+            {
+                int xa = Math.Max(0, x - r), xb = Math.Min(w - 1, x + r);
+                long total = sum[(yb + 1) * sw + xb + 1] - sum[ya * sw + xb + 1]
+                           - sum[(yb + 1) * sw + xa] + sum[ya * sw + xa];
+                int n = (yb - ya + 1) * (xb - xa + 1);
+                dark[y * w + x] = (double)gray[y * w + x] * n < LocalDarkFraction * total;
+            }
+        }
+        return dark;
     }
 
     // Index of the maximum value in arr[start..end).
@@ -650,7 +764,7 @@ public static class GridAlignmentAgent
 
     // If the payload is a JSON object with a base64 image field, extract and decode it.
     // Otherwise return the bytes unchanged (assumed raw JPEG).
-    private static byte[] ExtractImageBytes(byte[] data)
+    public static byte[] ExtractImageBytes(byte[] data)
     {
         if (data.Length > 0 && data[0] == '{')
         {

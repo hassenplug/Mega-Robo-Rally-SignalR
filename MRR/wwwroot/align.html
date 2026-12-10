@@ -19,7 +19,9 @@
 <h1>Grid Alignment</h1>
 <div class="nav">
     <select id="robot"></select>
+    <button id="look">Look</button>
     <button id="align">Align</button>
+    <button id="calibrate">Calibrate</button>
     <span id="status"></span>
 </div>
 <!-- Camera frame from the last alignment step: dark pixels red, found pluses green. -->
@@ -57,16 +59,23 @@
             .catch(function (e) { setStatus('Could not load robots: ' + e, true); });
     }
 
-    // Runs the full alignment loop (the robot moves), then shows the last image and the result.
-    alignButton.onclick = function () {
+    var lookButton = document.getElementById('look');
+    var calibrateButton = document.getElementById('calibrate');
+
+    // Calls url, then shows the JSON and the marked-up image named by imageFileOf(result).
+    function run(url, busyText, imageFileOf, statusOf) {
         var robotId = robotSelect.value;
         if (!robotId) return;
-        alignButton.disabled = true;
-        setStatus('Aligning robot ' + robotId + '... (the robot will move)');
-        fetch('/api/robot/alignthis/' + robotId)
+        alignButton.disabled = lookButton.disabled = calibrateButton.disabled = true;
+        setStatus(busyText.replace('{id}', robotId));
+        fetch(url + robotId)
             .then(function (r) {
                 return r.text().then(function (text) {
-                    if (!r.ok) throw new Error('HTTP ' + r.status + ': ' + text);
+                    if (!r.ok) {
+                        var message = text;
+                        try { var parsed = JSON.parse(text); message = parsed.error || parsed.detail || text; } catch (e) { }
+                        throw new Error('HTTP ' + r.status + ': ' + message);
+                    }
                     return JSON.parse(text);
                 });
             })
@@ -76,16 +85,76 @@
                 json.style.display = 'block';
 
                 var image = document.getElementById('image');
-                if (result.imageFile) {
-                    image.src = '/api/robot/alignimage/' + encodeURIComponent(result.imageFile);
+                var file = imageFileOf(result);
+                if (file) {
+                    image.src = '/api/robot/alignimage/' + encodeURIComponent(file);
                     image.style.display = 'block';
                 } else {
                     image.style.display = 'none';
                 }
-                setStatus(result.found ? 'Done - pluses found.' : 'Done - pluses NOT found.', !result.found);
+                var s = statusOf(result);
+                setStatus(s.text, s.bad);
             })
             .catch(function (e) { setStatus(e.message, true); })
-            .finally(function () { alignButton.disabled = false; loadRobots(); });
+            .finally(function () { alignButton.disabled = lookButton.disabled = calibrateButton.disabled = false; loadRobots(); });
+    }
+
+    // One frame, no movement: what alignment sees and would do. For calibrating with a
+    // hand-centered robot: its analysis.midY is the right targetPlusHeightNorm.
+    function fmt(v, digits, unit) {
+        return (v >= 0 ? '+' : '') + v.toFixed(digits) + unit;
+    }
+
+    // The seam reading (what the once-per-phase correction uses), in words.
+    function seamText(seams) {
+        if (!seams || !seams.trusted) return 'Seams: ' + ((seams && seams.verdict) || 'no reading') + '.';
+        return 'Seams: heading ' + fmt(seams.yawDeg, 1, '\u00b0') + ', sideways ' + fmt(seams.sideMm, 1, ' mm') +
+            (seams.aheadMm != null ? ', cross seam ' + seams.aheadMm.toFixed(1) + ' mm ahead' : ', no cross seam') +
+            ' (camera ' + seams.cameraHeightMm.toFixed(0) + ' mm up).';
+    }
+
+    // One frame, no movement: what both methods see and what the correction would do. Seams are
+    // drawn in cyan on the image, the two-corner detection in green.
+    lookButton.onclick = function () {
+        run('/api/robot/look/', 'Looking from robot {id}... (no movement)',
+            function (r) { return r.analysis && r.analysis.imageFile; },
+            function (r) {
+                var corners = !r.analysis || !r.analysis.found ? 'Corners: not found.'
+                    : !r.plausible ? 'Corners: found, but fail the perspective check.'
+                    : 'Corners: midY ' + r.analysis.midY.toFixed(3) + ' (target ' + r.targetPlusHeightNorm + ').';
+                var cal = r.calibration ? 'Camera offset ' + fmt(r.calibration.yawDeg, 2, '\u00b0') + ', ' + fmt(r.calibration.sideMm, 1, ' mm') +
+                    (r.calibration.aheadMm != null ? ', centered ' + r.calibration.aheadMm.toFixed(1) + ' mm ahead' : ', no forward reference') + '.'
+                    : 'Camera not calibrated.';
+                var fix = r.phaseCorrection ? 'Correction would: ' + r.phaseCorrection.reason + '.' : '';
+                return { text: seamText(r.seams) + ' ' + cal + ' ' + fix + ' ' + corners, bad: !(r.seams && r.seams.trusted) };
+            });
+    };
+
+    // Camera calibration: the robot must be placed by hand squarely in the middle of a plain tile,
+    // with nothing in front of it. Stores its camera's heading and sideways offset.
+    calibrateButton.onclick = function () {
+        if (!confirm('Is the robot placed by hand squarely in the middle of a plain tile, with nothing in front of it?')) return;
+        run('/api/robot/calibrate/', 'Calibrating robot {id}... (three frames, no movement)',
+            function () { return null; },
+            function (r) {
+                if (r.offset) return { text: 'Calibrated ' + r.hostname + ': heading ' + fmt(r.offset.yawDeg, 2, '\u00b0') +
+                    ', sideways ' + fmt(r.offset.sideMm, 1, ' mm') +
+                    (r.offset.aheadMm != null ? ', centered ' + r.offset.aheadMm.toFixed(1) + ' mm from the cross seam' : '') +
+                    ' (' + r.offset.frames + ' frames).' + (r.note && r.note !== 'ok' ? ' ' + r.note : ''),
+                    bad: r.offset.aheadMm == null };
+                return { text: 'Not calibrated: ' + (r.error || 'see the JSON below'), bad: true };
+            });
+    };
+
+    // Runs the full alignment loop (the robot moves), then shows the last image and the result.
+    alignButton.onclick = function () {
+        run('/api/robot/alignthis/', 'Aligning robot {id}... (the robot will move)',
+            function (r) { return r.imageFile; },
+            function (r) {
+                if (r.aligned) return { text: 'Done - aligned.', bad: false };
+                return r.found ? { text: 'Done - pluses found, not aligned (see the server log).', bad: true }
+                               : { text: 'Done - pluses NOT found.', bad: true };
+            });
     };
 
     loadRobots();

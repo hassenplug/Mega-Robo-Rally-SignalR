@@ -193,6 +193,11 @@ namespace MRR
                 ? Task.FromResult(PlusAnalysis.NotFound)
                 : Connection.AlignAsync(maxIterations);
 
+        public Task<(PlusAnalysis Analysis, bool Plausible, AlignmentMove Planned, SeamAnalysis Seams)> LookAsync() =>
+            Connection == null
+                ? Task.FromResult((PlusAnalysis.NotFound, false, AlignmentMove.None, SeamAnalysis.None))
+                : Connection.LookAsync();
+
         public Task<byte[]?> GetCameraImageAsync(int timeoutMs = 5000) =>
             Connection == null ? Task.FromResult<byte[]?>(null) : Connection.GetCameraImageAsync(timeoutMs);
 

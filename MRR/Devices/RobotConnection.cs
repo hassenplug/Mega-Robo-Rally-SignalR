@@ -519,7 +519,8 @@ namespace MRR.Devices
         // drive_speed 120, not 200: at 200 robots overshoot a 75 mm drive by 1-3 mm (different per robot)
         // with ~2 mm scatter; at 120 both robots tested matched within 0.2 mm, ~1 mm scatter, +0.15 s per
         // square (odometry readings, AIM-04 and AIM-07, 2026-11-28; ROBOT_MOVEMENT_DESIGN.md Phase 0 #7).
-        public Task MoveAsync(int distance, int angle, int final_heading = 0, int drive_speed = 120) =>
+        // angle: robot-relative degrees, fractional allowed (drive-heading compensation).
+        public Task MoveAsync(int distance, double angle, int final_heading = 0, int drive_speed = 120) =>
             SendCommandAsync(new
             {
                 cmd_id = "drive_for",
@@ -534,37 +535,73 @@ namespace MRR.Devices
         public Task SetPoseAsync(int x = 0, int y = 0) =>
             SendCommandAsync(new { cmd_id = "set_pose", x, y });
 
-        // Like MoveAsync but zeros odometry first, then verifies the robot
-        // actually traveled the expected distance after the move completes.
-
-        // distance is in squares, angle is direction
+        // A game move: `distance` squares in robot-relative direction `angle` (CreateCommands.TurnRobot's
+        // ValueB), aimed against the body's heading error, waited for, and logged (MoveLog).
         public async Task MoveAndWaitAsync(int distance, int angle)
         {
-            const int mmPerSquare = 76;
-            const int mmShortMove = mmPerSquare - 1;
+            // 75 mm is sent per square while a square (3" tile) is 76.2 mm, and that is right: in the
+            // 2026-12-07 evening game robots went ~76.6 mm per square by the camera (76.9 by odometry).
+            const int mmShortMove = 75;
+            double nominal = RotationFunctions.Degrees(angle);
 
-            // set this to the target pose (not 0, 0)
-            // then adjust to the actual target after the move
+            // Direction: aim the drive against the body's heading error, so the robot travels along the
+            // board even when it is turned a little (MovePlanner.DriveAngle). Odometry is not touched:
+            // the old set_pose(-target) here only fed a calculation that was never used.
             var pre = await GetStatusAsync();
-            int preHeading = (int)Math.Round(pre.Robot.Heading);
-            preHeading = 0; // ignore heading for now, since the robot's odometry is not accurate enough to rely on it
+            bool hasStatus = pre.Robot.Battery > 0;   // 0 = the empty status GetStatusAsync returns with no socket
+            var (driveAngle, compensation) = hasStatus && CompensateDriveHeading
+                ? MovePlanner.DriveAngle(nominal, _targetHeading, pre.Robot.Heading)
+                : (nominal, 0.0);
 
-            var newDir = (RotationFunctions.Degrees(angle) + preHeading) * Math.PI / 180.0;
-            int newX_mm = (int)(distance * mmPerSquare * Math.Sin(newDir));
-            int newY_mm = (int)(distance * mmPerSquare * Math.Cos(newDir));
-            await SetPoseAsync(-newX_mm, -newY_mm);
-            //Console.WriteLine($"[MoveAndWait] angle={angle}, preHeading={preHeading}, newDir={newDir}, newX_mm={newX_mm}, newY_mm={newY_mm}");
-
-            // main move
-            //Console.WriteLine($"[MoveAndWait] MoveAsync(distance={distance * mmShortMove}, direction={RotationFunctions.Degrees(angle)}, preHeading={preHeading})");
-            await MoveAsync(distance * mmShortMove, RotationFunctions.Degrees(angle), preHeading);
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            await MoveAsync(distance * mmShortMove, driveAngle);
 
             // wait for the move to complete
             var post = await WaitForStopAsync();
             SaveBattery(post.Robot.Battery);
+            if (hasStatus && post.Robot.Battery > 0)
+                MoveLog.Write(new MoveLog.Entry(DateTime.Now, RobotID, Hostname, "move", distance, nominal, driveAngle,
+                    compensation, _targetHeading, pre, post, stopwatch.ElapsedMilliseconds));
+        }
 
-            // second move — angle is robot-relative, so subtract preHeading from world angle
-            int correctionAngle = (int)post.Robot.DirToOrigin - preHeading;
+        /// <summary>
+        /// Drive-heading compensation on game moves (MovePlanner.DriveAngle): Movement:CompensateDriveHeading,
+        /// GET /api/settings/movement. On by default since 2026-12-07.
+        /// </summary>
+        public static bool CompensateDriveHeading { get; set; } = true;
+
+        /// <summary>
+        /// Sets the heading-hold reference to the robot's current heading plus clockwiseCorrectionDeg:
+        /// the heading the board says it should have (PhaseCorrection, from the camera). Its next turn
+        /// then takes the error out, with no extra motion now. False without a status reading.
+        /// </summary>
+        public async Task<bool> SetHeadingFromBoardAsync(double clockwiseCorrectionDeg)
+        {
+            var now = await GetStatusAsync();
+            if (now.Robot.Battery <= 0) return false;   // the empty status: no socket
+            _targetHeading = MovePlanner.NormalizeHeading(now.Robot.Heading + clockwiseCorrectionDeg);
+            return true;
+        }
+
+        /// <summary>
+        /// A short straight drive of |mm| for PhaseCorrection: sideways (positive = right) or forward/back
+        /// (positive = forward). Waits at most `timeout` for the robot to stop, then stops it, so the
+        /// next phase never starts with the robot still moving. False if it had to be stopped.
+        /// </summary>
+        public async Task<bool> NudgeAsync(int mm, bool sideways, int speed, TimeSpan timeout)
+        {
+            if (mm == 0) return true;   // drive_for with distance 0 drives without stopping
+            int angle = sideways ? (mm > 0 ? 90 : 270) : (mm > 0 ? 0 : 180);
+            await MoveAsync(Math.Abs(mm), angle, 0, speed);
+            var deadline = DateTime.UtcNow + timeout;
+            await Task.Delay(50);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (!(await GetStatusAsync()).Robot.isMoving) return true;
+                await Task.Delay(50);
+            }
+            await StopAsync();
+            return false;
         }
 
         // Heading hold (ROBOT_MOVEMENT_DESIGN.md Phase 1). The IMU heading this robot should have after
@@ -572,13 +609,16 @@ namespace MRR.Devices
         // heading (this + the turn), so a turn's overshoot is taken out of the next one instead of
         // adding up: measured on the board, heading stayed within ~2 degrees over many turns, against
         // ~0.75 degrees of overshoot gained per turn before. A new connection starts at null because
-        // ConnectAsync re-calibrates the IMU.
+        // ConnectAsync re-calibrates the IMU. The math is MovePlanner.PlanTurn (MRR.Contracts); a gap over
+        // MovePlanner.MaxHeadingCorrection means the robot was moved by hand, and re-anchors instead.
         private double? _targetHeading;
 
-        // A correction bigger than this means the robot was moved by hand (respawned, re-placed by the
-        // GM) rather than drifted: motors were measured at <= ~2 degrees per turn and <= ~1.4 per drive.
-        // Then the robot's current heading becomes the new reference instead of being "corrected".
-        private const double MaxHeadingCorrection = 10.0;
+        // turn_for's usual overshoot, sent short on every game turn (MovePlanner.PlanTurn). Measured in the
+        // 2026-12-07 evening game, all six robots at turn_rate 180: left turns ended a median 0.74 degrees
+        // past the target (141 turns), right turns 0.44 (103), clockwise U-turns 0.32 (14).
+        // Movement:TurnTrimRightDeg / TurnTrimLeftDeg; /api/settings/movement?trimRight=&trimLeft=; 0 = off.
+        public static double TurnTrimRightDeg { get; set; } = 0.45;
+        public static double TurnTrimLeftDeg { get; set; } = 0.75;
 
         public async Task TurnAndWaitAsync(int direction)
         {
@@ -588,9 +628,9 @@ namespace MRR.Devices
             var pre = await GetStatusAsync();
             if (pre.Robot.Battery > 0) // 0 = the empty status GetStatusAsync returns with no socket
             {
-                var plan = PlanHeadingTurn(_targetHeading, pre.Robot.Heading, nominal);
+                var plan = MovePlanner.PlanTurn(_targetHeading, pre.Robot.Heading, nominal, TurnTrimRightDeg, TurnTrimLeftDeg);
                 if (plan.Reanchored && _targetHeading != null)
-                    Console.WriteLine($"[{RobotID}] heading {pre.Robot.Heading:F1} is more than {MaxHeadingCorrection} from target {_targetHeading:F1}; re-anchoring (moved by hand?)");
+                    Console.WriteLine($"[{RobotID}] heading {pre.Robot.Heading:F1} is more than {MovePlanner.MaxHeadingCorrection} from target {_targetHeading:F1}; re-anchoring (moved by hand?)");
                 angle = plan.Angle;
                 _targetHeading = plan.NewTarget;
             }
@@ -599,32 +639,16 @@ namespace MRR.Devices
                 _targetHeading = null; // no reading: fall back to a plain turn and re-anchor next time
             }
 
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             await TurnAsync(angle);
 
             // wait for the turn to complete
             var post = await WaitForStopAsync();
             SaveBattery(post.Robot.Battery);
+            if (pre.Robot.Battery > 0 && post.Robot.Battery > 0)
+                MoveLog.Write(new MoveLog.Entry(DateTime.Now, RobotID, Hostname, "turn", direction, nominal, angle,
+                    angle - nominal, _targetHeading, pre, post, stopwatch.ElapsedMilliseconds));
         }
-
-        /// <summary>
-        /// The turn_for angle for a turn of <paramref name="nominal"/> degrees that also takes out the
-        /// gap between the robot's IMU <paramref name="heading"/> and the heading it should have
-        /// (<paramref name="target"/>, null if none yet). Keeps the nominal direction (a U-turn stays a
-        /// U-turn the same way round). A gap over <see cref="MaxHeadingCorrection"/> is not corrected:
-        /// the current heading becomes the reference (Reanchored). NewTarget is in 0..360.
-        /// </summary>
-        public static (double Angle, double NewTarget, bool Reanchored) PlanHeadingTurn(double? target, double heading, double nominal)
-        {
-            double correction = target is double t ? WrapDegrees(t - heading) : 0;
-            bool reanchored = target == null || Math.Abs(correction) > MaxHeadingCorrection;
-            if (reanchored) correction = 0;
-            double angle = Math.Round(nominal + correction, 1);
-            double newTarget = ((heading + angle) % 360 + 360) % 360;
-            return (angle, newTarget, reanchored);
-        }
-
-        /// <summary>Wraps an angle difference into -180..180 degrees.</summary>
-        private static double WrapDegrees(double degrees) => ((degrees % 360) + 540) % 360 - 180;
 
         /// <summary>
         /// Records the robot's battery (ws_status robot.battery) in RobotBases.BatteryStatus --
@@ -860,10 +884,13 @@ namespace MRR.Devices
         public Task<PlusAnalysis> AlignAsync(int maxIterations = 10) =>
             GridAlignmentAgent.AlignAsync(this, maxIterations);
 
+        public Task<(PlusAnalysis Analysis, bool Plausible, AlignmentMove Planned, SeamAnalysis Seams)> LookAsync() =>
+            GridAlignmentAgent.LookAsync(this);
+
         // Connect to the robot's ws_img channel and receive one image frame.
         // Per AIM API: send 0x01 to start streaming; first frame arrives ~300 ms later.
         // Returns raw JPEG bytes or null on failure/timeout.
-        public async Task<byte[]?> GetCameraImageAsync(int timeoutMs = 5000)
+        public async Task<byte[]?> GetCameraImageAsync(int timeoutMs = 5000, bool saveCopy = true)
         {
             if (string.IsNullOrEmpty(Hostname)) return null;
             using var ws = new ClientWebSocket();
@@ -908,7 +935,7 @@ namespace MRR.Devices
                 foreach (var seg in segments) { seg.CopyTo(combined, pos); pos += seg.Length; }
 
                 Console.WriteLine($"[ws_img] {Hostname}: {total} bytes, first={BitConverter.ToString(combined[..Math.Min(4, total)])}");
-                SaveAlignImage(combined);
+                if (saveCopy) SaveAlignImage(combined);
                 return combined;
             }
             catch (Exception ex)

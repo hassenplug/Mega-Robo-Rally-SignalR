@@ -3,7 +3,12 @@
 
 **File:** `MRR/GridAlignmentAgent.cs`
 **History:** line method 2026-04-28; two-plus method 2026-10-28; **reworked 2026-10-29** for the real camera's perspective after the first frames from AIM-07.
-Detection is verified on two real AIM-07 frames. **The correction loop (robot movement) has never been run** — the deployed server still has the 2026-04-28 code.
+**2026-11-28:** local dark threshold, a perspective check before any move (`IsPlausible`), and a `Look` call that
+moves nothing. The correction loop has been run many times since 2026-11-01 (frames from AIM-01, -02, -04, -05 and
+-07 in `/home/mrr/images/align/`); this file used to say it never had.
+**2026-11-29:** in games, robots are corrected from the **tile seams** instead (`MRR/SeamDetector.cs`, once per
+phase, GM menu **Align**); this two-corner method read only 9% of the 2026-11-28 game's end-of-phase frames. It
+stays for manual alignment (`align.html`). See "In the Game" below.
 
 ## Purpose
 
@@ -40,9 +45,34 @@ drive_for (any direction), then turn_for; WaitForStopAsync after each
 
 `http://<server>:5000/align.html`: pick a robot, press **Align**. It calls `alignthis/{RobotID}` (the robot moves), then shows the last marked-up camera image and the JSON result. The result's `imageFile` names that image; `GET /api/robot/alignimage/{imageFile}` serves it from `ImageDirectory` (bare `*_pluses.jpg` names only).
 
+## In the Game
+
+The two-corner method is **not** used in games. In the 2026-11-28 game it could read 61 of 700 end-of-phase frames:
+robots mostly stand on gear, conveyor, flag and pit tiles whose print hides or imitates the corners, another robot is
+often one square ahead, and robots on the edge face the rail. A per-move call (`AlignAfterMoves`, 2026-11-28) was
+removed on 2026-11-29 before it was ever switched on.
+
+Games use **`SeamDetector`** instead: the thin dark seams between tiles stay visible on printed tiles, so it reads
+heading from the seams' vanishing point and sideways position from the slopes of the robot's two column seams (275
+of 700 game frames, self-checked). `PhaseFrames` + `PhaseCorrection` apply it once per phase with all robots stopped
+(GM menu **Align**, off by default), using per-robot camera offsets from **Calibrate** on `align.html`. Details,
+numbers and limits: [ROBOT_MOVEMENT_DESIGN.md](../../documents/ROBOT_MOVEMENT_DESIGN.md), "Game review" and
+"Correction once per phase".
+
+`GET /api/robot/look/{robotId}` (the **Look** button on `align.html`) takes one frame and returns both methods'
+readings (the seams drawn in cyan on the image, the corners in green), whether the corners are plausible, the move
+the two-corner alignment would make, the robot's camera offset, and what the once-per-phase correction would do,
+without moving. With a hand-centered robot, its `analysis.midY` is the value for `TargetPlusHeightNorm`.
+`GET /api/robot/calibrate/{robotId}` (**Calibrate**) stores the seam offsets of a hand-squared robot.
+
 ## How Detection Works
 
-Rows above `SearchTopNorm` (40% of the height) are ignored.
+Rows above `SearchTopNorm` (50% of the height; the code says 0.5) are ignored.
+
+0. **Dark pixels** (since 2026-11-28): darker than `LocalDarkFraction` (0.75) of the mean within `LocalWindowNorm`
+   (4% of the width) around them. It was 0.7 × the frame's median, which failed on unevenly lit boards: on AIM-07
+   the middle of the front line (~120) was above that cutoff (92) while the floor there was ~180. Over the 77 saved
+   frames, correct detections went from about 33 to 37.
 
 1. **Front line.** Each row is scored by its *weakest* third of the image width (dark pixels summed over a ±2% band of rows). Tilts up to `MaxTiltDeg` are tried, so a rotated robot's line still scores. Requiring all three thirds means a dark blob or a slanted side line in one part of the frame can't count. The **lowest** row that qualifies is the front line, since the front corners of the robot's own square are the nearest line. A least-squares fit through it gives its exact position and tilt.
 2. **Side-line crossings.** Dark runs are collected along two curves, `ArmGapNorm` above and below the fitted line. Runs wider than `MaxSideLineWidthNorm` are blobs and are dropped. Each run is followed away from the line for `ArmLengthNorm`, re-centering every row so slanted lines can be followed.
@@ -86,12 +116,27 @@ Before this, each step did only one of rotate / strafe / drive, rotating first. 
 
 **Turning slides the view sideways.** The camera looks straight ahead, so a turn pans the image. Four rotate-only steps on AIM-07 (2026-11-01, 21:29–21:30) each moved `LateralOffsetNorm` by −0.015 to −0.017 per degree of `turn_for` (e.g. turn −6.94° → lateral 0.003 → 0.115). `PlanMove` plans the sideways drive against the predicted post-turn offset, `LateralOffsetNorm + LateralShiftPerTurnDeg × turn`, so the pluses end up centered after the turn. The same steps also show each turn fixed only ~50–60% of the measured tilt; turns are not scaled up for this yet.
 
+## Perspective Check (`IsPlausible`, since 2026-11-28)
+
+The old code acted on every detection, and 11 of its 44 detections in the saved frames were false (marks on
+conveyor arrows, pit edges, gear teeth). A detection now counts only if:
+
+| Check | Correct frames (37) | Limit |
+|---|---|---|
+| Vanishing point found, at height (`VanishingY`) | 0.17–0.20 | 0.15–0.24 |
+| Plus spacing ÷ (plus height − vanishing height): the corners are one square apart, so this is fixed by perspective | 1.17–1.28 | 1.10–1.35 |
+| Front-line tilt vs. the turn implied by the vanishing point | within 1.9° | 4° (false ones: 6.6–12.8°) |
+
+On the 77 saved frames this accepts exactly the 37 judged correct by eye and rejects all 15 false or doubtful ones.
+The limits were tuned on those same frames, so new frames may still surprise. Synthetic test frames have no
+vanishing point and never pass.
+
 ## Tunable Constants
 
 | Constant | Default | What to adjust |
 |---|---|---|
-| `DarkFractionOfMedian` | 0.7 | A pixel is black if darker than this fraction of the search region's median brightness, so it adapts to exposure. Replaced a fixed cutoff of 60 on 2026-10-29: a brighter frame (floor ~161, lines up to ~70) failed. Swept 0.35–0.7 over all 9 real frames from that day: 0.7 found all 9; 0.5 found 3 |
-| `SearchTopNorm` | 0.4 | Must stay above the front line with room for the upper arms |
+| `LocalDarkFraction` / `LocalWindowNorm` | 0.75 / 0.04 | A pixel is black if darker than this fraction of the mean around it. Replaced `DarkFractionOfMedian` (0.7 × the frame median) on 2026-11-28 for unevenly lit boards; that had replaced a fixed cutoff of 60 on 2026-10-29 |
+| `SearchTopNorm` | 0.5 | Must stay above the front line with room for the upper arms |
 | `TargetPlusHeightNorm` | 0.575 | Taken from the first AIM-07 frame, robot **not** confirmed centered. **Re-measure with a hand-centered robot** |
 | `MinLineRowsPerThird` | 3.0 | Lower if a thin front line is missed |
 | `MaxTiltDeg` | 10 | Tilts up to ~12° are found in practice |

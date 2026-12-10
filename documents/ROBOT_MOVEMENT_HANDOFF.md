@@ -1,5 +1,142 @@
 # Robot movement — session handoff
 
+## Status 2026-12-06 — resume here
+
+**Where things are:** Phases 0–1 done; Phase 3 is the camera correction once per phase (GM menu **Align**), played
+with Align on 2026-12-06. Details and numbers: [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md), sections
+"Game review", "Correction once per phase" and its "Second game", "Third game" and "Forward/back and a check after
+each nudge" subsections.
+
+- **The server runs an old build** (`/srv/mrr/game/MRR.dll` from 2026-11-29 09:54). It lacks the on-board /
+  robot-ahead fix (committed in `9f5cf7f`, 2026-11-30) and everything below. Deploy with `mrrctl deploy game`.
+- **Uncommitted on branch `robot-movement-phase3`** (built 2026-12-06, builds with 0 errors): a check frame after each
+  nudge; forward/back measurement from the cross seam (`SeamAnalysis.AheadMm`); forward nudges for robots calibrated
+  after this change; new `phase-log.csv` columns; Look draws the cross seam; forward tests; the design doc section;
+  analysis scripts in `tools/movement_review/`.
+- **Open before using forward nudges:** the C# cross-seam distance differs from the prototype's by more than 3 mm on
+  106 of 725 frames (median 1.3 mm): find out why. Also run the full test suite (only the 41 seam/correction/
+  calibration tests were run after the last change).
+
+**2026-12-07:** forward nudges got their own switch, **off by default** (`GridAlignment:PhaseCorrectionForward`,
+`/api/settings/phase-correction?forward=true`): forward is still measured and logged (`ahead_mm`). The next game runs
+with it off, to check the cross-seam readings in play before acting on them.
+
+**2026-12-07, owner's decision:** no per-robot camera calibration. The cameras are mounted identically, and the
+calibrations differed between robots no more than between two hand placements of one robot, so every robot now uses
+one shared offset of zero (`PhaseCorrection.UseCalibration`, `GridAlignment:UseCameraCalibration`, default false;
+the calibration code stays). Heading correction now runs for every robot. Forward has no reference without a
+calibration, so it is measured and logged only; a single shared forward reference can be set from game data later.
+
+**Game 2026-12-07 (15 turns, Align on, shared zero offset, forward measured only):** 38 checks right after a nudge:
+robots moved a median 1.02x what was asked (80% within 0.76-1.16x), always the right way, ending a median 2.2 mm
+(max 5.8) from center. So `PhaseCorrection.NudgeGain` is now 1.0 (was 0.8); not yet deployed. No player waited (60
+phases); 29 readings skipped for a robot directly ahead, 2 robots off the board left alone; heading median 0.6°, 90%
+within 2.0° with no calibration; forward readings median 104.2 mm (80% within 96-115). Next decision: a shared forward
+reference (e.g. 104 mm from game data) and switching forward nudges on.
+
+**Built 2026-12-07 after that game (not deployed, uncommitted, 278 tests pass):**
+- Forward nudges **on** (`GridAlignment:PhaseCorrectionForward: true`) against one shared reference of **104 mm**
+  (`GridAlignment:SharedForwardReferenceMm`, the median of that game's readings).
+- **Drive-heading compensation** (`MovePlanner.DriveAngle`, used in `RobotConnection.MoveAndWaitAsync`): each game
+  move's drive angle is sent minus the body's heading error against the heading-hold reference, capped at 3°, so a
+  slightly turned robot still travels along the board. Off with `Movement:CompensateDriveHeading: false` or
+  `/api/settings/movement?compensate=false`. The old unused `set_pose(-target)` before each move is gone.
+- **Per-move log** `/home/mrr/images/phase/move-log.csv` (`MoveLog`, `Movement:LogMoves`): every move and turn with
+  the angle sent, compensation, IMU heading and odometry before/after, odometry along/across the intended direction.
+- Still 75 mm sent per 76.2 mm square (unchanged on purpose, one change at a time).
+
+**Game 2026-12-07 evening (12 turns, 20:43-21:23, the build above deployed, Align on):** analysis scripts were
+scratch (`g5.py`, `checks.py`, `moves.py`, `fwd.py`, `side.py`, `comp.py`), not kept; numbers here.
+- Camera, vs the afternoon game: sideways median 4.6 mm (was 5.2), 90% within 10.3 (was 14.9), over 20 mm 4 (was 7);
+  heading 90% within 1.6° (was 2.0); forward within 8 mm of 104: 80% (was 75%). Better, but nudges at gain 1.0 and
+  forward nudges changed at the same time, so this is not credited to any one change.
+- Forward nudges: 27 made, 21 checked: moved a median 1.01x what was asked (80% within 0.80-1.09x), leaving a median
+  1.0 mm. Forward readings median 104.8, so **104 mm is right**. **One went the wrong way** (Smashbot T12 P3: asked
+  +14, robot really ~16 mm too far forward already): the cross seam was found on the conveyor tile's printed arrows
+  inside the robot's column (row 0.54, the real seam is lower). Needs a guard against board graphics.
+- Sideways nudges: 25 checked, 0.98x asked, median 0.5 mm left.
+- **Distance:** odometry says 76.9 mm per 75 mm command (647 moves, p10-p90 75.4-78.5); the camera says ~76.6 mm per
+  square (ahead reading drops 0.4 mm per square driven, 42 straight-move pairs). **Keep 75 mm** (76.2 would overshoot).
+- **Sideways drift per square** (camera, straight-forward phases, no turns): median |change| 1.9 mm after 1 square,
+  6.8 after 2. Odometry saw almost none (|across| p90 2.2 mm): sideways slip again invisible to odometry. Partly
+  **per robot**: Twitch AIM-1AA57518 left ~3.6 mm/square (6 of 7), Twonky AIM-328D8418 right ~2.5, Hulk AIM-3A8A8B18
+  right ~2.2, the others near 0.
+- **Drive compensation: effect not shown.** Within each robot, drift per square still follows the compensation sent:
+  slope +0.75 ± 0.37 mm/square per degree (0 if compensation steered as intended, +1.33 if it did nothing). n = 29;
+  needs a controlled test on one robot (drive 4 squares at +3°, 0°, −3°, Look before and after).
+- **Turns overshoot on every robot:** left turns end a median −0.74° past the target (141 turns; robots' own medians
+  −0.28 to −0.99), right turns +0.44° (103; +0.25 to +0.70), clockwise U-turns +0.32° (14). A per-direction trim in the turn would remove most of the heading error the drives start with.
+- 3 robots were placed by hand between turns (heading 90-180° from the reference): compensation correctly stood aside
+  (gap over 10°); those 9 log lines have along/across against the stale reference.
+
+**Built after that game (not deployed, uncommitted, 285 tests pass):** **turn trim**. Every game turn is sent short by
+the usual overshoot, 0.45° for clockwise turns (and clockwise U-turns), 0.75° for counter-clockwise; the heading
+target stays the full turn, so the heading hold still takes out what is left (`MovePlanner.PlanTurn` trimRight/
+trimLeft; `RobotConnection.TurnTrimRightDeg/LeftDeg`; `Movement:TurnTrimRightDeg/LeftDeg`;
+`/api/settings/movement?trimRight=&trimLeft=`, 0 = off, refused past ±3). Measure in the next game: turn rows in
+`move-log.csv`, heading_after − target_heading should be near 0 both ways (it was −0.74 left, +0.44 right), and
+compensation_deg on the move after a turn should shrink (it was −0.70 after left turns, +0.50 after right).
+
+**Game 2026-12-08 (15 turns, 18:4x-19:26, turn trim + Align on by default):** the **turn trim works**: turns now end a median +0.19° (left, 120 turns), +0.08° (right, 141), −0.05° (U-turns, 12) from the target (were −0.74 / +0.44 / +0.32); heading error at the first move after a turn fell from −0.70/+0.47 to +0.12/+0.17; moves at the 3° compensation cap 15 (were 34). Camera vs 2026-12-07 evening: heading median 0.50° / 90% within 1.45° (were 0.74 / 1.60); sideways median 4.0 mm (4.6) but 90% within 13.8 (10.3), 4 over 20 mm (4); forward within 8 mm 82% (80%), median reading 104.0. Nudge checks: sideways 1.01x (29), forward 0.99x (23), none the wrong way. The sideways tail is 20 misses of 14-27 mm spread over all six robots and both sides, nearly all nudged back next phase; no robot drifted one way this game (signed means −2.1 to +0.8 mm; AIM-1AA57518, last game's left drifter, −2.1). Sideways is still the open problem; the drive-angle test is next.
+
+**Drive-angle test, built 2026-12-08 (not yet run):** `MoveTest drive-angle` (MoveTest now references `MRR` for `SeamDetector`). Round trips of 4 game moves forward at +3°/0°/−3° and back at 180+angle, 2 reps, speed 120, a camera seam reading after every leg; prints each leg's sideways shift and a steering percentage (full steering = 15.7 mm per leg). Run with the game stopped: `mrrctl stop game`, then `dotnet run --project MRR.Tools.MoveTest -- --robot 3 drive-angle`, then `mrrctl start game`. Log and frames in `~/images/movetest/`.
+
+**Drive-angle test run 2026-12-08 on AIM-1A5E7918 (robot 7), twice.** The tool's summary line had a sign bug (added the +3 and −3 shifts instead of subtracting; fixed, and `--angle D` added). Recomputed: **the angle steers about 40%**. Run 2 (19:40, all but one leg read): sideways shift per 4-square leg, in the direction +angle points, +3°: +15.9/+15.4; 0°: +12.6/+8.7/+15.8/+11.0; −3°: +4.5/+1.4/+6.9/+2.4. (+3 mean − −3 mean)/2 = 5.9 mm vs 15.7 for full steering = 38%. The 0° legs drift 12 mm per leg (≈2.3° of travel direction) with the camera reading the body ~1.3° off the board, the same sign: **the body heading sets the path**, and the drive angle only bends it ~40%. Also ~2 mm per leg rightward slip in both directions. Run 1 (19:37): started 2° off, drifted 28 mm off center by the third round trip, then the camera lost the square; only its 0° legs are usable (+17.8, +17.9). Small sample (one clean run).
+**So:** the drive compensation does ~40% of what it assumes. Options: scale it ×2.5 if steering is linear (check with `drive-angle --angle 6`), or fix the body heading itself with a small corrective turn at the end-of-phase correction (needs a test of how well turn_for does 1–2° turns; turn_to could not refine sub-2° errors).
+
+**Drive-angle test at ±6°, 2026-12-08 19:52, AIM-1A5E7918.** The +6° forward legs carried the robot into the next column, so the camera read from that column's center (frame 195251: the view shifted a whole column; the tool printed −22 to −30 and "−43%"). Corrected by one column (76.2 mm), shift per 4-square leg the way +6° points: +6°: +53.9/+46.5/+51.2/+54.0 (mean 51.4); −6°: +1.1/0.0/+5.3/+3.0 (mean 2.4); 0°: no reading (forward-0 frames untrusted). Steering (51.4 − 2.4)/2 = 24.5 mm of 31.4 = **78%** (≈4.7° of a 6° request), against **38%** (≈1.1° of 3°) at ±3°. So steering is **not proportional: it looks like a dead zone of about 1.5-2°** below which the drive angle hardly changes the path. The game's compensations are mostly under 2° (median 0.6°), which is why the game data could not see them. Scaling the compensation ×2.5 is therefore wrong. The robot's own drift differed between runs (≈27 mm per leg here with the camera reading the body −2.2° off, ≈10 at −1.3° in the ±3° run). Caveats: one robot, one run per angle, a column-jump correction. The tool does not unwrap column jumps; a leg that moves more than ~38 mm sideways reads wrong.
+**Next:** straighten the body instead of bending the drive: test whether small `turn_for` turns (0.5-3°) turn reliably (IMU only, no camera); if they do, turn the robot by the camera's yaw at the end-of-phase correction.
+
+**Small-turn test, built 2026-12-08 (not yet run):** `MoveTest small-turn`: turn_for ±0.5, 1, 1.5, 2, 3° (right then left, so the robot ends where it started), 3 reps, turn_rate 180; prints the IMU heading change at stop and 0.5 s later, and a summary of mean/sd/min/max and mean÷asked per size. Run: `mrrctl stop game`, `dotnet run --project MRR.Tools.MoveTest -- --robot 7 small-turn`, `mrrctl start game`.
+
+**Small-turn test run 2026-12-08 20:05, AIM-1A5E7918, turn_rate 180: small turn_for turns are unusable at the game's rate.** Asked ±0.5/1/1.5/2/3°, the robot turned about **8-10° every time** (0.5 s after stop: ±0.5 → 8.1-8.7, ±1 → 6.9-8.6, ±1.5 → 8.5-9.7, ±2 → 8.4-10.3, ±3 → 9.5-11.0), the same sign as asked. Only the first three turns of the run were small (+0.5 → 0.1, −0.5 → 0.0, +1 → 3.8). At stop the readings were ~1° smaller (still settling). Looks like the turn controller's minimum swing at this rate. Next: the same test slower (`--turn-rate 50`, then 20); Phase 0 #6 showed rate 100 was *less* accurate on 90° turns for this robot, but small turns may differ.
+
+**Small-turn test at turn_rate 50 and 20, 2026-12-08 20:11-20:13, AIM-1A5E7918.** Slower is better but still overshoots by a fixed amount, and small asks are unreliable. Rate 20 (degrees turned, 3 tries each way): ±0.5 → 0.0/1.3/0.0 and 0.0/1.6/1.0; ±1 → 1.9-2.5 and 0.6-2.1; ±1.5 → 2.7-3.4 and 2.6-4.0; ±2 → 3.5-4.1 and 3.2-3.7; ±3 → 3.9-4.3 and 3.8-4.6 (about asked + 1.2-1.7°). Rate 50: about asked + 1.5-2.5° (±1 → 2.6-3.7). **Verdict: small turn_for cannot fix the game's heading errors**, which are under 2° in 199 of 206 readings and never 2.5° or more (2026-12-08 game); a correction would need asks under 1°, where the robot turns 0 or 1-2.5°. The heading fix stays where it is: the heading hold folded into the next 90° turn, plus the turn trim (median 0.5° in that game). The drive compensation stays on (harmless; helps a little above ~2°).
+**Where the sideways error is now:** slip and drift, not heading. The nudges are accurate (moved ~1.0x asked, median 0.5-1 mm left over). Lowering `PhaseCorrection.ThresholdMm` from 8 to 5 mm would have nudged 79 readings instead of 43 in the 2026-12-08 game (of 206 trusted).
+
+**Built 2026-12-08 (not deployed, uncommitted, 287 tests pass): nudge threshold 5 mm** (`PhaseCorrection.ThresholdMm`, was 8), sideways and forward/back alike; still nothing over 20 mm. Next game: do sideways/forward readings drop, do 5-8 mm nudges land (check-after-nudge lines), and do players still never wait for the pictures?
+
+**Game with the 5 mm threshold, 2026-12-08 evening (deployed 20:24; 25 turns, 744 frames, 375 trusted):** compared with the 8 mm game earlier that day (15 turns, 206 trusted):
+- Sideways: median 3.2 mm (was 4.0), p90 12.3 (13.8), under 8 mm 80% (77%). A small gain, as expected: the error left is slip that is new each phase.
+- Nudges 5-7 mm land: sideways moved 1.10x asked (p10 0.87, p90 1.45), 0.9 mm left over; forward 1.08x (p10 0.67, p90 1.58). Two misses in 93 sideways checks (one did not move, one moved 11.6 mm for 5 asked).
+- Players did not wait: phase picture span median 1 s, max 3 s, the same as at 8 mm. 115 sideways and 106 forward nudges (was 43 and 31).
+- Over 20 mm sideways: 14 of 375 (3.7%, was 1.9%); 7 are Hammerbot (AIM-427D7018), which swings ±22-29 mm between phases. Watch it; it may slip more than the others.
+- Forward over 20 mm: 10 of the 20 read ~150 mm ahead. They are not real +46 mm errors: the robot was ~25 mm too far forward, its seam (~77 mm) fell just under the detector's window (78-161 mm), and the next seam, a square further, was taken. Twonky read 151, 152, then 80. All were left for the GM, so no wrong nudge.
+
+**Built 2026-12-08 (not deployed, uncommitted, 290 tests pass): cross-seam window of half a square** (`SeamDetector.AheadWindowMm` = 38.1, was `AheadWindow` = 35% of the pixel offset). The seam taken is the one nearest 105 mm *in mm*, within ±38 mm, so only one seam can qualify. Rerun on all 3961 saved phase frames: heading and sideways unchanged on every frame; forward changed on 33. Of those, 25 were ~150 → ~77 (the case above, still over 20 mm, so still left for the GM), 3 lost a reading and 5 gained one. 5 moved 16-33 mm, where the old reading was a board graphic or wall base and the new one the real seam (checked by eye on Spinbot T16 P5 and Hammerbot T06 P5; on Hammerbot T20 P3 the check after nudge agrees with the new reading). Hammerbot T12 P4, facing the rail up close, is a misread both ways (135 → 82; still over 20 mm). Tests: `SeamDetectorTests.CrossSeam_IsTheOneWithinHalfASquare` (3 frames). A robot more than 38 mm off forward now reads a square the other way (like the column wrap); readings over 20 mm are left for the GM anyway.
+
+**Game 2026-12-09 (seam fix deployed 18:34; 18 turns, 546 frames, 210 trusted = 38%, was 50%):**
+- Seam fix: no ~150 mm forward readings (was 10). Forward over 20 mm: 5 of 198 (2.5%, was 5.4%). Forward nudges moved 0.97x asked, 1.4 mm left over.
+- Sideways: median 4.2 mm (was 3.2), p90 12.4 (12.3), over 20 mm 5 of 210 (1.3%, was 3.7%). Sideways nudges 1.09x asked, no misses.
+- Fewer trusted frames: more "no vanishing point" (41, was 23) and "robot ahead" (40, was 33). Picture span median 2 s, max 4 s (was 1 and 3).
+- Heading worse: IMU error at moves median 0.97° (0.67), p90 3.8° (1.9); camera yaw median 1.15° (0.68). Mostly two robots:
+  - **AIM-12598D18** (named Twitch): from ~19:20 the IMU saw it turn ~+1° clockwise on every straight move (last night +0.05°), and the camera read it ending phases 4-8° clockwise (yaw -4 to -8; camera yaw is positive when the robot points counterclockwise). Its board direction in the IMU frame also jumped by tens of degrees several times. The robot pulls when it drives: check its wheels for hair/debris and its battery. Only 25 of its frames were trusted, so most phases weren't corrected.
+  - **AIM-1AA57518** (Trundlebot): camera read it 2-7° counterclockwise for much of the game.
+  - The rest drift 0.3-0.6°/min in the IMU frame, which is normal and reset each phase.
+- Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
+
+**Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.
+
+**Next, from this game:** (1) deploy and play with the turn trim; (2) controlled drive-angle test, then keep or drop
+compensation and decide on per-robot drift trims; (3) guard the forward reading against printed board graphics.
+
+**Next, in order:**
+1. Look into the 106 frames where the C# and prototype forward readings differ (`tools/movement_review/`: run
+   `seams/` and `study.py` + `single.py`, compare); fix or accept.
+2. Run all tests; commit; `mrrctl deploy game`.
+3. Recalibrate every robot **twice** from fresh hand placements (Calibrate on `align.html`), keeping a result only if
+   the two agree within ~0.5° (Hulk and Smashbot calibrations were doubtful, 2.6° and 1.4° apart) and the forward
+   reference is present.
+4. Play with **Align** on. Then read `/home/mrr/images/phase/phase-log.csv`: the "check after nudge" lines (do nudges
+   move what they are asked?), forward nudges, and whether sideways/forward errors drop compared with the third game.
+
+**Known so far:** heading within ~2° (90%) with the board reference; sideways median ~5 mm, 90% within ~13 mm, mostly
+new each phase (correlation ~0.25 between phases), so sideways-only correction barely changed the distribution; after
+a nudge, 73% of robots read under 8 mm next phase vs 62% without (small samples). Players never waited for the
+pictures (all phases done before the "Run Phase" tap).
+
+---
+
 **Written 2026-11-28.** The short "where am I, what next" version of
 [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md), so a session on the Raspberry Pi (next to the robots) can start
 in a few minutes. It is draft guidance written by an AI assistant from reading the code. **No robot was run to
@@ -43,9 +180,9 @@ No git? Copy just the two `documents/ROBOT_MOVEMENT_*.md` files with `scp`; the 
 |---|---|---|
 | 0 | **Measure.** No error data exists. Standalone experiments, then in-game per-command logging | **In progress:** `MRR.Tools.MoveTest` built 2026-11-28, not yet run on a robot |
 | 0+ | **Applied 2026-11-28 by owner's decision, before the tape check:** game `drive_speed` 200 → 120 and `turn_rate` 200 → 180 in `RobotConnection.MoveAsync` / `TurnAsync`, from Phase 0 #6 and #7 | built, not deployed or played |
-| 1 | IMU heading hold: each turn aims at an absolute heading (`PlanHeadingTurn`); `final_heading` and `turn_to` ruled out by Phase 0 | **built 2026-11-28, tests pass, not deployed or played** |
-| 2 | Absolute-target moves: aim at the destination square's center, not "75 mm further"; small corrective drive | not started |
-| 3 | Bounded camera alignment at the end of a move, with a sanity limit; re-zero odometry when it succeeds | not started |
+| 1 | IMU heading hold: each turn aims at an absolute heading (`MovePlanner.PlanTurn`); `final_heading` and `turn_to` ruled out by Phase 0 | **played 2026-11-28: heading within ~3° (90%) all game** |
+| 2 | Absolute-target moves | **`PlanMove` (bent angles) tried 2026-11-28: odometry missed ~15–25 mm of real sideways error; taken out of the game.** `PlanMoveAlong` (distance only, exact angles) built, to test with `MoveTest along-loop` |
+| 3 | Camera correction once per phase from the tile seams (`SeamDetector`, `PhaseFrames`, `PhaseCorrection`, `CameraCalibration`); GM **Align** (off by default), **Calibrate**/**Look** on `align.html`; the per-move two-corner version was removed | **built 2026-11-29; game 2026-11-29 ran it with Align off (measuring only; players never waited); on-board/robot-ahead bug fixed after it, needs a redeploy**; next: redeploy, calibrate each robot twice, a game with **Align** on, review `phase-log.csv` |
 | 4 | Streaming `drive_with_vector` control during a drive | only if 1–3 leave a gap |
 
 ## Code map

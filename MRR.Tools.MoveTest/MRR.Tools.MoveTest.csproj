@@ -7,4 +7,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\MRR.Contracts\MRR.Contracts.csproj" />
+    <!-- SeamDetector, for the drive-angle experiment's camera readings -->
+    <ProjectReference Include="..\MRR\MRR.csproj" />
+  </ItemGroup>
+
 </Project>

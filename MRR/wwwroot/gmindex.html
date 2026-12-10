@@ -143,6 +143,7 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
             <button class="button" onclick="event.stopPropagation(); document.getElementById('gmMenu').style.display = 'none'; window.open('board-viewer.html', '_blank');">Board</button>
             <button class="button" onclick="event.stopPropagation(); document.getElementById('qrCodes').style.display='block';">QR Codes</button>
             <button class="button" id="timingBtn" onclick="event.stopPropagation(); toggleTiming();">Timing: Off</button>
+            <button class="button" id="alignBtn" onclick="event.stopPropagation(); togglePhaseCorrection();">Align: Off</button>
             <div style="position:relative;">
                 <button class="button" onclick="event.stopPropagation(); toggleProgramScreenSubmenu();">Program Screen</button>
                 <div id="programScreenSubmenu" class="w3-card-4">
@@ -410,6 +411,26 @@ function shutDownPi() {
 var timingOn = false;
 var timingTimer = null;
 var TIMING_SLOW_MS = { ack: 100, status: 100 };
+
+// "Align": the once-per-phase correction from the end-of-phase camera frames (server:
+// MRR.Devices.PhaseCorrection). The button shows the server's setting, read once on load and
+// after each toggle.
+var phaseCorrection = false;
+function showPhaseCorrection(data) {
+    // minimal APIs send camelCase by default
+    phaseCorrection = !!(data && (data.phaseCorrection !== undefined ? data.phaseCorrection : data.PhaseCorrection));
+    document.getElementById('alignBtn').textContent = 'Align: ' + (phaseCorrection ? 'On' : 'Off');
+}
+function togglePhaseCorrection() {
+    fetch('/api/settings/phase-correction?enabled=' + (!phaseCorrection))
+        .then(function (r) { return r.json(); })
+        .then(showPhaseCorrection)
+        .catch(function (e) { console.log('align setting failed', e); });
+}
+fetch('/api/settings/phase-correction')
+    .then(function (r) { return r.json(); })
+    .then(showPhaseCorrection)
+    .catch(function (e) { console.log('align setting read failed', e); });
 
 function toggleTiming() {
     timingOn = !timingOn;

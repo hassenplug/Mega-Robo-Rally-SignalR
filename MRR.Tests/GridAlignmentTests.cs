@@ -295,4 +295,84 @@ public class GridAlignmentTests
     {
         Assert.False(GridAlignmentAgent.FindPluses([1, 2, 3]).Found);
     }
+
+    // ── Uneven lighting and the perspective check (2026-11-28) ────────────────
+
+    // AIM-07 on a plain tile, lit from the window side: floor ~180 in the middle and ~130 at the
+    // left, the front line ~120 in the middle. One cutoff for the whole frame (0.7 x median = 92)
+    // missed the middle of the line and found nothing. Hand-measured pluses: (180, 294) and (510, 302).
+    [Fact]
+    public void RealFrame_Aim07UnevenLight_FindsFrontCornerPluses()
+    {
+        var frame = File.ReadAllBytes(FindTestData("grid_align_aim07_uneven_20261128.jpg"));
+
+        var result = GridAlignmentAgent.FindPluses(frame);
+
+        Assert.True(result.Found);
+        Assert.Equal(180.0 / Width, result.LeftPlusX, 0.015);
+        Assert.Equal(294.0 / Height, result.LeftPlusY, 0.015);
+        Assert.Equal(510.0 / Width, result.RightPlusX, 0.015);
+        Assert.Equal(302.0 / Height, result.RightPlusY, 0.015);
+        Assert.True(GridAlignmentAgent.IsPlausible(result));
+    }
+
+    [Theory]
+    [InlineData("grid_align_aim07_20261029.jpg")]
+    [InlineData("grid_align_aim07_bright_20261029.jpg")]
+    public void RealFrames_PassThePerspectiveCheck(string file)
+    {
+        var result = GridAlignmentAgent.FindPluses(File.ReadAllBytes(FindTestData(file)));
+        Assert.True(GridAlignmentAgent.IsPlausible(result));
+    }
+
+    // AIM-04 on a conveyor (2026-11-08): the belt's arrows produce a "detection" of two marks a few
+    // pixels apart at the bottom of the frame. It must never be acted on.
+    [Fact]
+    public void ConveyorFrame_IsNotAPlausibleDetection()
+    {
+        var result = GridAlignmentAgent.FindPluses(File.ReadAllBytes(FindTestData("grid_align_aim04_conveyor_20261108.jpg")));
+        Assert.False(result.Found && GridAlignmentAgent.IsPlausible(result));
+    }
+
+    [Fact]
+    public void SyntheticFrame_HasNoVanishingPoint_SoIsNotPlausible()
+    {
+        var result = GridAlignmentAgent.FindPluses(MakeFrame(276, 168, 461));
+        Assert.True(result.Found);
+        Assert.False(GridAlignmentAgent.IsPlausible(result));
+    }
+
+    // Pluses 0.48 apart at height 0.58 with the horizon at 0.19: ratio 1.23, as on the real camera.
+    [Theory]
+    [InlineData(0.19, 0.48, true)]
+    [InlineData(0.30, 0.48, false)]  // horizon too low
+    [InlineData(0.10, 0.48, false)]  // horizon too high
+    [InlineData(0.19, 0.20, false)]  // corners too close together for their height
+    [InlineData(0.19, 0.70, false)]  // too far apart
+    public void IsPlausible_ChecksHorizonAndSpacing(double horizon, double span, bool expected)
+    {
+        var a = new PlusAnalysis(true, 0.5 - span / 2, 0.58, 0.5 + span / 2, 0.58, 0)
+        {
+            VanishingX = 0.5,
+            VanishingY = horizon,
+        };
+        Assert.Equal(expected, GridAlignmentAgent.IsPlausible(a));
+    }
+
+    // A robot turned ~4.5° shows a ~5° front-line tilt and a vanishing point 0.13 left of center
+    // (AIM-01, 2026-11-19): consistent. The same tilt with the vanishing point centered or on the
+    // other side means one "plus" is not a corner (AIM-04, 2026-11-12: tilt -9.8°, vp +3°).
+    [Theory]
+    [InlineData(-5.1, 0.368, true)]
+    [InlineData(-9.8, 0.587, false)]
+    [InlineData(-10.1, 0.483, false)]
+    public void IsPlausible_TiltMustAgreeWithTheVanishingPoint(double tilt, double vanishingX, bool expected)
+    {
+        var a = new PlusAnalysis(true, 0.26, 0.58, 0.74, 0.58, tilt)
+        {
+            VanishingX = vanishingX,
+            VanishingY = 0.19,
+        };
+        Assert.Equal(expected, GridAlignmentAgent.IsPlausible(a));
+    }
 }
