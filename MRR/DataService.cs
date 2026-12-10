@@ -133,6 +133,7 @@ namespace MRR.Services
             {
                 titlemsg   = titlemessage,
                 gamestate  = GameState,
+                saverobotid = SaveButtonRobotID(),
                 totalflags = TotalFlags,
                 robots     = GetRobotsFromTable(),
                 GameConfig = GameState == 1 ? BuildGameConfig() : null,

@@ -9,6 +9,11 @@ namespace MRR
         // Highest flag number on the board (CurrentGameData TotalFlags); with each robot's
         // CurrentFlag it drives the progress shading of the F/E/C cell (js/loadrobots.js).
         public int totalflags { get; set; }
+        // CurrentGameData LastPlayerSave setting: the RobotID of the last human to finish
+        // programming, whose phone shows the Save button (dealt-card slot 10); the turn waits
+        // for it. 0 = no Save button (setting off, not programming, or more than one human
+        // still programming). DataService.SaveButtonRobotID. Additive field.
+        public int saverobotid { get; set; }
         public List<RobotData> robots { get; set; } = new();
         // Only set while gamestate==1 (operator/seat setup); DataService serializes with
         // NullValueHandling.Ignore so this key is genuinely absent from the json the rest of

@@ -265,6 +265,9 @@ app.MapGet("/api/state/{newstate?}/{parameter1?}", async (string? newstate, stri
     {
         case "nextstate":
             if (paramInt > 0) gameController.SetGameState(paramInt);
+            // The GM's Next State stands in for the last player's Save (LastPlayerSave setting),
+            // so a player who walks away cannot hold the game.
+            dataService.MarkProgramsSavedByGm();
             gameController.NextState();
             //return Results.Ok(nextstate);
             break;
@@ -415,6 +418,10 @@ app.MapGet("/api/player/{command:int}/{playerId:int?}/{data1:int?}/{data2:int?}"
         case 7: // GM: toggle Sit Out (shut down every turn until cleared) -- gmindex.html's F/E/C column
             if (dataService.ToggleSitOut(pid))
                 gameController.RefreshPlayerScreenUI(pid);
+            break;
+        case 8: // Save: the last player's button (CurrentGameData LastPlayerSave setting) --
+                // lets NextState() below lock in the turn once every robot is Ready
+            dataService.MarkProgramsSaved(pid);
             break;
     }
 

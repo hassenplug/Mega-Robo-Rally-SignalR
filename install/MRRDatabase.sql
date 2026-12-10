@@ -735,6 +735,7 @@ INSERT INTO `CurrentGameData` VALUES
 ('GameType',0,'Standard','Game',1),
 ('IsRunning',1,NULL,'Toggle',9),
 ('LaserDamage',1,NULL,'Game',6),
+('LastPlayerSave',0,NULL,'Toggle',29),
 ('LastUpdateTime',0,'1/1/70','Status',14),
 ('MaxDamage',10,NULL,'Game',17),
 ('Message',0,'Status Message','Status',28),

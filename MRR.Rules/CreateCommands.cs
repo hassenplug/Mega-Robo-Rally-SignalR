@@ -944,8 +944,10 @@ namespace MRR
             //ListOfCommands.AddCommand("Create Phase" + p_PhaseNumber.ToString());
 
             ListOfCommands.Phase = p_PhaseNumber;
-            // find first player on the list and give them the Next Phase button
-            var firstplayer = workingPlayers.OrderBy(ob=>ob.Priority).FirstOrDefault();
+            // Give the Run Phase button to the first human player (TurnRequest.PhasePromptRobotID),
+            // or the first player on the list when there is none.
+            var firstplayer = workingPlayers.FirstOrDefault(p => p.ID == _request.PhasePromptRobotID)
+                ?? workingPlayers.OrderBy(ob=>ob.Priority).FirstOrDefault();
             
             ShowMessageToPlayer("Run Phase " + p_PhaseNumber.ToString(),firstplayer, "Phase: " + p_PhaseNumber.ToString());  // set button text & wait for click
             //ListOfCommands.AddCommand(3,p_PhaseNumber);

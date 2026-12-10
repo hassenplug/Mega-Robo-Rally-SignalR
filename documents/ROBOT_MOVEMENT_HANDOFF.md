@@ -104,6 +104,15 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
 - Forward over 20 mm: 10 of the 20 read ~150 mm ahead. They are not real +46 mm errors: the robot was ~25 mm too far forward, its seam (~77 mm) fell just under the detector's window (78-161 mm), and the next seam, a square further, was taken. Twonky read 151, 152, then 80. All were left for the GM, so no wrong nudge.
 
 **Built 2026-12-08 (not deployed, uncommitted, 290 tests pass): cross-seam window of half a square** (`SeamDetector.AheadWindowMm` = 38.1, was `AheadWindow` = 35% of the pixel offset). The seam taken is the one nearest 105 mm *in mm*, within ±38 mm, so only one seam can qualify. Rerun on all 3961 saved phase frames: heading and sideways unchanged on every frame; forward changed on 33. Of those, 25 were ~150 → ~77 (the case above, still over 20 mm, so still left for the GM), 3 lost a reading and 5 gained one. 5 moved 16-33 mm, where the old reading was a board graphic or wall base and the new one the real seam (checked by eye on Spinbot T16 P5 and Hammerbot T06 P5; on Hammerbot T20 P3 the check after nudge agrees with the new reading). Hammerbot T12 P4, facing the rail up close, is a misread both ways (135 → 82; still over 20 mm). Tests: `SeamDetectorTests.CrossSeam_IsTheOneWithinHalfASquare` (3 frames). A robot more than 38 mm off forward now reads a square the other way (like the column wrap); readings over 20 mm are left for the GM anyway.
+
+**Game 2026-12-09 (seam fix deployed 18:34; 18 turns, 546 frames, 210 trusted = 38%, was 50%):**
+- Seam fix: no ~150 mm forward readings (was 10). Forward over 20 mm: 5 of 198 (2.5%, was 5.4%). Forward nudges moved 0.97x asked, 1.4 mm left over.
+- Sideways: median 4.2 mm (was 3.2), p90 12.4 (12.3), over 20 mm 5 of 210 (1.3%, was 3.7%). Sideways nudges 1.09x asked, no misses.
+- Fewer trusted frames: more "no vanishing point" (41, was 23) and "robot ahead" (40, was 33). Picture span median 2 s, max 4 s (was 1 and 3).
+- Heading worse: IMU error at moves median 0.97° (0.67), p90 3.8° (1.9); camera yaw median 1.15° (0.68). Mostly two robots:
+  - **AIM-12598D18** (named Twitch): from ~19:20 the IMU saw it turn ~+1° clockwise on every straight move (last night +0.05°), and the camera read it ending phases 4-8° clockwise (yaw -4 to -8; camera yaw is positive when the robot points counterclockwise). Its board direction in the IMU frame also jumped by tens of degrees several times. The robot pulls when it drives: check its wheels for hair/debris and its battery. Only 25 of its frames were trusted, so most phases weren't corrected.
+  - **AIM-1AA57518** (Trundlebot): camera read it 2-7° counterclockwise for much of the game.
+  - The rest drift 0.3-0.6°/min in the IMU frame, which is normal and reset each phase.
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
 
 **Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.
