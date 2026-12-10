@@ -1,5 +1,7 @@
 # ESP32-S3 CYD Player Input Stations (Replacing Phones)
 
+**Shelved 2026-11-30: the player devices are phones, and the game server is a Raspberry Pi 4. This document and `esp32-player-station/` are kept for reference only; read "Pi 5" below as the Pi 4 now in use (its USB power limits were not re-checked for the Pi 4).**
+
 **Status:** First firmware written 2026-10-06 in [`esp32-player-station/`](../esp32-player-station/README.md)
 — it **compiles but has never run on a board**. It differs from this design in a few ways, see
 §9. Board identified 2026-10-02; driver, touch and toolchain verified from Freenove's tutorial
@@ -176,7 +178,7 @@ charging cable doubles as the flashing cable with no extra hardware.
   over whatever `/dev/ttyACM*` ports are present and write the same binary to each —
   `esp32-player-station/tools/flash-all.sh` (to be written alongside the firmware).
 - **Powered USB hub likely required** — 6 boards charging simultaneously may exceed what the
-  Pi 5's own USB ports comfortably supply alongside the Pi itself.
+  Pi's own USB ports (a Pi 4 now) comfortably supply alongside the Pi itself.
 - **Don't hardcode `/dev/ttyACM0..5`** in the flash script — device paths on a shared hub
   aren't guaranteed stable across reboots/replugs; discover connected ports at run time.
 - **Later refinement, not v1:** since units are already WiFi-connected and polling the REST

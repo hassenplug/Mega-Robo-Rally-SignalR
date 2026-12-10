@@ -1,7 +1,7 @@
 # Mega Robo Rally — Project Status & Operations Handbook
 
-**Last updated:** 2026-10-07 (§5.2 only; other sections last reviewed 2026-10-01)
-**Target host:** `mrobopi` — Raspberry Pi 5, Debian 13 (trixie), aarch64, kernel 6.18.34 (original build). A second build on a Raspberry Pi 4 with a Hosyond 5" 800×480 DSI touch screen (installed 2026-10-16) is covered in §1.2 and §1.9; the earlier GeeekPi 3.5" screen build is §1.8.
+**Last updated:** 2026-11-30 (hardware references only: Pi 4 + phones; §5.2 2026-10-07; other sections last reviewed 2026-10-01)
+**Target host:** `mrobopi` — **Raspberry Pi 4** with a Hosyond 5" 800×480 DSI touch screen (installed 2026-10-16; §1.2 and §1.9), Debian 13 (trixie), aarch64. **Players use phones** (no ESP32 stations). The earlier GeeekPi 3.5" screen build is §1.8. The project began on a Raspberry Pi 5 (kernel 6.18.34); that build is no longer the target, and figures in this document that were measured on it are marked as such.
 
 This is the practical document: how to rebuild the machine, how to run the parts, how to
 run a game, what is broken, and what is left. For *why* the code is shaped the way it is,
@@ -21,7 +21,7 @@ setup, robot/Pi IP stability) see [install/NETWORK_SETUP.md](install/NETWORK_SET
 
 ### 1.1 Base OS
 
-Raspberry Pi OS (Debian 13 trixie), 64-bit, on a Pi 5. Set the hostname to `mrobopi` — the
+Raspberry Pi OS (Debian 13 trixie), 64-bit, on a Pi 4. Set the hostname to `mrobopi` — the
 default connection string and the docs assume it. Create the user `mrr`.
 
 1. Write the image to the SD card (Raspberry Pi Imager). In its settings, set the hostname
@@ -47,8 +47,9 @@ The game host needs no special Pi hardware interface: no SPI, no Sense HAT. (Sen
 was dropped 2026-10-07 and its SPI setup, `mrr-spi.service` and the `MRR_REQUIRE_SPI` start
 gate were removed from the install scripts.)
 
-Two builds have been used: the original **Pi 5**, and a **Pi 4 + Hosyond 5" screen** (800×480
-MIPI DSI, ribbon to the DISPLAY port — installed 2026-10-16, see §1.9). Before that the Pi 4 used
+The current build is a **Pi 4 + Hosyond 5" screen** (800×480
+MIPI DSI, ribbon to the DISPLAY port — installed 2026-10-16, see §1.9). (The project started on a
+Pi 5, which is no longer used.) Before the Hosyond screen the Pi 4 used
 a GeeekPi 3.5" 480×320 SPI TFT on the GPIO header (§1.8, `./install/git.sh --tft-screen`). The Pi screen is the GM's status screen (`gmindex.html`).
 
 The `mrr` user needs these groups:
@@ -212,9 +213,9 @@ renamed `gmbuttons.html`). It uses the same `js/loadrobots.js` as `index.html`, 
 Players still use `http://mrobopi:5000/` on their phones; the GM can open `gmindex.html` from
 any browser too.
 
-**Differences from the Pi 5 build:** the Pi 4 is slower (expect `dotnet build` to take longer
-than the 40 s–2 min quoted in §1.5), and it is a different board, so the kernel and the
-`/boot/firmware/config.txt` contents differ from the versions in the header of this document.
+**Differences from the original Pi 5 build:** the Pi 4 is slower (expect `dotnet build` to take
+longer than the 40 s–2 min quoted in §1.5, which came from the Pi 5), and it is a different board,
+so its kernel and `/boot/firmware/config.txt` contents differ from the Pi 5's (kernel 6.18.34).
 
 ### 1.9 Pi 4 with a Hosyond 5" DSI touch screen (current; installed 2026-10-16)
 
@@ -726,7 +727,8 @@ server dials), `AIMName` the label on the robot.
 ### 6.7 Running on battery (plan, not yet tried)
 
 For the Pi 4 build with either screen (§1.8 GeeekPi 3.5" or §1.9 Hosyond 5" DSI) plus the game
-router, optionally with the six ESP32 player stations. **The figures are typical-value
+router. Player phones run on their own batteries and are not counted (the ESP32 station
+row below is only for the shelved ESP32 alternative). **The figures are typical-value
 estimates, not measurements** — put a USB inline power meter on the real setup before buying.
 The Hosyond figures are guesses from panel size; the listing's power spec was not read.
 
@@ -740,14 +742,14 @@ The Hosyond figures are guesses from panel size; the listing's power spec was no
 | UTR router (replaced TL-WR802N 2026-10-25; USB-C 5 V / 2 A input, ~5 W max per retailer listings) | 1.5–3 W (estimate) | 5 W |
 | Pi 4 + 3.5" screen + fan + router (old build) | **~8–11 W** | **~14 W** |
 | **Pi 4 + 5" DSI screen + router (current)** | **~8–12 W** | **~14 W** |
-| 6 ESP32 stations (extra) | +6–9 W | +12 W |
-| **Everything (either screen)** | **~14–21 W** | **~26 W** |
+| 6 ESP32 stations (shelved; not in use) | +6–9 W | +12 W |
+| **Everything incl. the shelved ESP32 stations (either screen)** | **~14–21 W** | **~26 W** |
 
 The six AIM robots run on their own batteries and are not counted. Lowering the 5" screen's
 backlight (if the panel allows it) is the cheapest saving; the Pi itself is most of the load.
 
 - **Pi 4 + router:** a 20,000 mAh (about 74 Wh) USB-C PD bank, about 6 h at ~10 W.
-- **With the stations:** ~19 W for a 4 h game needs ~90 Wh, so a 26,800 mAh (99 Wh) bank, or a
+- **With ESP32 stations (shelved; not the current setup):** ~19 W for a 4 h game needs ~90 Wh, so a 26,800 mAh (99 Wh) bank, or a
   second bank for the stations (multi-port, via a powered USB hub). Banks advertise mAh at
   3.7 V; usable Wh is about 85% of mAh × 3.7 ÷ 1000. 100 Wh is the air-travel limit.
 - **Pi input:** plain 5 V / 3 A on USB-C. If a C-to-C cable will not power it, use USB-A to C

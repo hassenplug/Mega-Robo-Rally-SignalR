@@ -92,9 +92,9 @@
 
 ### 3.7 UI
 
-- Phone UI and the ESP32 station: show a locked register with a face-down card marker.
+- Phone UI (the ESP32 station is shelved): show a locked register with a face-down card marker.
 - `loadrobots.js` already notes a Haywire panel is meant to go in the status panel.
-- The ESP32 firmware reads `GET /api/state`, so the payload needs locked-register info.
+- `GET /api/state` (read by the shelved ESP32 firmware) is the same payload, so it needs locked-register info too.
 
 ## 4. Order of work
 
@@ -205,7 +205,7 @@ need new mechanics, listed in the "Needs" column.
      deterministic draw pile as Spam (`TurnRequest.DrawPiles`), so they must not be drawn twice.
    - Card 13 (card to remove from discard) is chosen from the discard pile as it is at lock-in; if that
      card is gone by resolution time, the effect does nothing.
-   - **Open:** where the choice UI goes (phone, ESP32 station, robot screen) — the status panel noted in
+   - **Open:** where the choice UI goes (phone, robot screen; the ESP32 station is shelved) — the status panel noted in
      `loadrobots.js` is the likely place for the phone.
 6. ~~Card 6 / priority token~~ **Answered:** when executed, set that robot's `Robots.Priority` to 1 and keep
    the relative order of the other robots unchanged.

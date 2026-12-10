@@ -108,7 +108,7 @@ Only after Phases 1–2, since they decide how much is left for the camera to fi
 1. Call a **bounded** `AlignAsync` (at most 2 iterations) at the end of a move, when the robot is facing a front line it can see. Skip for reverse moves and whenever `!Found`; that is already non-fatal.
 2. **Sanity bound:** ignore a correction larger than about 25 mm or 10°. A false detection must never yank a robot across the square.
 3. On a successful alignment, `set_pose` to the square center, which resets odometry drift.
-4. Measure the added time per move on the Pi 5 *before* switching it on for games. Offer a GM setting to turn it off.
+4. Measure the added time per move on the Pi 4 *before* switching it on for games. Offer a GM setting to turn it off.
 5. Prerequisites already in [todo.md](../install/todo.md): re-measure `TargetPlusHeightNorm` from a hand-centered robot, tune `LateralScaleMm` / `ForwardScaleMm`, and settle `ws_img` streaming. Per-robot camera offsets may be needed.
 
 ### Phase 4 — True in-motion control (only if Phases 1–3 leave a gap)

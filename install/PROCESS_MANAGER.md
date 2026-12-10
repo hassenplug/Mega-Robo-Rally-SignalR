@@ -1,7 +1,7 @@
 # MRR Process Manager — Design
 
 **Status:** design + reference implementation in [install/service/](service/)
-**Target host:** `mrobopi` (Raspberry Pi 5, Debian 13 trixie, systemd 257)
+**Target host:** `mrobopi` (Raspberry Pi 4, Debian 13 trixie, systemd 257)
 **Last updated:** 2026-08-21
 
 ---

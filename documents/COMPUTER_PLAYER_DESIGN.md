@@ -357,7 +357,7 @@ the repo), 6 robots, and a nine-card hand with 8 distinct types. Code: `MRR.Test
 (opt-in).
 
 **Pi setup (run 2026-11-22 14:50).** The game server is a **Raspberry Pi 4 Model B Rev 1.5** (4 × Cortex-A72,
-1.8 GHz, 8 GB) — *not* the Pi 5 that `CLAUDE.md` describes. Debian 13 (trixie), .NET 9.0.21 Arm64, Release.
+1.8 GHz, 8 GB) — the current target hardware (`CLAUDE.md` was corrected from "Pi 5" on 2026-11-30). Debian 13 (trixie), .NET 9.0.21 Arm64, Release.
 Not throttled (`get_throttled=0x0`, 58 °C). **The game server was left running** — a game was live in
 state 4 (turn 57) — as were the VS Code server and Copilot; the CPU was ~88 % idle at the start. So the Pi
 numbers are slightly pessimistic for a quiet Pi, but realistic for a Pi that is also hosting a game.
@@ -416,7 +416,7 @@ every break-even factor below, so the plan holds — but with far less headroom 
   seats grows; or allow `MaxParallel = 2` for the re-rank only (×1.7 measured).
 - **Parallelism: ×2.0 on 4 threads, ×1.7 on 2.** Keep `MaxParallel = 1` as planned; the Pi also runs
   MariaDB, the server and Chromium, and this run did not measure the effect on phone latency.
-- **If the server moves to a Pi 5**, expect these times to drop roughly 2–3× (an estimate from published
+- **If the server ever moves to a Pi 5**, expect these times to drop roughly 2–3× (an estimate from published
   CPU comparisons, not measured here). Re-run the benchmark on the target hardware before tuning numbers.
 
 **What this meant for the plan on the dev machine** (written before the Pi run; kept for the record):

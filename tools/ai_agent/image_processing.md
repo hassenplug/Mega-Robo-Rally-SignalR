@@ -4,7 +4,7 @@
 
 ## Why
 
-The game server is a Raspberry Pi 5 running linux-arm64. Each alternative has a problem on that platform:
+The game server is a Raspberry Pi 4 running linux-arm64. Each alternative has a problem on that platform:
 
 | Library | Problem on Raspberry Pi |
 |---|---|

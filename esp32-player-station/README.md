@@ -1,5 +1,7 @@
 # ESP32 Player Station (Freenove FNK0104S)
 
+> **Shelved 2026-11-30.** The game is played with phones on a Raspberry Pi 4 server; this firmware is not in use. Kept for reference.
+
 One station per seat: a Freenove **ESP32-S3 Display, FNK0104S** (4.0", 320×480, capacitive touch)
 that shows one player's hand and sends their moves to the game server. It replaces a player's
 phone. Design background: [../documents/ESP32_PLAYER_STATION_DESIGN.md](../documents/ESP32_PLAYER_STATION_DESIGN.md).

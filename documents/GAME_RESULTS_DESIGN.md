@@ -108,7 +108,7 @@ on the server.
 
 ### 3.4 Not covered
 
-The ESP32 player station's screen is too small for this text (`ESP32_PLAYER_STATION_DESIGN.md`).
+The ESP32 player station (shelved; players use phones) would have a screen too small for this text (`ESP32_PLAYER_STATION_DESIGN.md`).
 It could show "See the GM for rules" or nothing. This is an open question (§8).
 
 ---
@@ -263,7 +263,7 @@ starting a new game clears them.
 ## 8. Open questions
 
 1. ~~Ranking rule~~ decided 2026-11-27: total flags touched (§5.3).
-2. **ESP32 player stations:** show the ranking (it is small) or nothing?
+2. ~~ESP32 player stations~~ moot 2026-11-30: the ESP32 stations are shelved and players use phones, which show the ranking.
 3. **Instructions:** are the cards in §3.2 the right list and order? Should they be shown again
    during the game (a "Rules" button)?
 4. **Does End Game in the middle of a phase count that turn?** Proposal: count a turn once any of

@@ -124,7 +124,7 @@ All five original questions were answered "proceed on the recommendations" (2026
 - A refinement carrying a facing can land between the gate's direction lock and `SetGameState(5)`. It is
   still applied with its own program, so the pair stays consistent; it just resets that robot's
   `PositionValid` from 2 to 1. Harmless.
-- The server is a **Raspberry Pi 4**, not a Pi 5 as `CLAUDE.md`'s hardware table says.
+- The server is a **Raspberry Pi 4** (`CLAUDE.md`'s hardware table said Pi 5 until it was corrected 2026-11-30).
 - The database is tables only — no stored procedures; `SetRobotProgram` is C#, not DB-side logic.
 - `dotnet test` prints NU1902/NU1903 vulnerability warnings for `SixLabors.ImageSharp` 3.1.12 and
   `Microsoft.AspNetCore.SignalR.Core` 1.2.0. Unrelated; left alone.

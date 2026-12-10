@@ -101,7 +101,7 @@ robot loop, only Configuration benefits from those.
 
 Concretely: [`ProcessCommands`](../MRR/CommandProcess.cs#L69) touches every active command on
 every pass and currently broadcasts a full snapshot each iteration. A hop on the per-command
-dispatch path costs a round trip per command per pass, on a Pi 5, while robots are moving.
+dispatch path costs a round trip per command per pass, on a Pi 4, while robots are moving.
 Rules, Presentation, and Admin are called only from inside the host, so a hop buys nothing.
 
 Admin specifically **must** be in-process: it modifies game state by direct SQL, and Master
@@ -118,7 +118,7 @@ independently; or measurement showing the per-command hop is cheaper than estima
 ### 3.2 Enforcing the boundaries without processes
 
 **Decided: four projects, not one per contract.** Nine projects would compiler-check every
-boundary, but on a Pi 5 where a build already takes 40s–2min that cost is paid on every
+boundary, but on a Pi 4 where a build already takes a long time (40s–2min was measured on the Pi 5 this was first written for; the Pi 4 is slower), that cost is paid on every
 change, for a one-developer project. Four buys the guarantee that matters:
 
 ```
