@@ -1414,5 +1414,67 @@ namespace MRR.Services
         /// for a fresh respawn).
         /// </summary>
         public void LockAllRobotDirections() => ExecuteSQL("Update Robots set PositionValid = 2");
+
+        // ── Last player's Save button ────────────────────────────────────────────────────
+        // CurrentGameData 'LastPlayerSave' (iKey 29, 1 = on): once every other human is Ready,
+        // the last human's phone shows a Save button in dealt-card slot 10, and the turn does
+        // not lock in (GameState 4 -> 5) until it is pressed. 'ProgramsReady' (iKey 11, unused
+        // before) records the press for the current turn; NextState() clears it at lock-in.
+        // A missing LastPlayerSave row reads as off.
+
+        /// <summary>True when the 'LastPlayerSave' setting in CurrentGameData is on.</summary>
+        public bool LastPlayerSaveEnabled() =>
+            GetIntFromDB("SELECT COALESCE(MAX(iValue), 0) FROM CurrentGameData WHERE sKey = 'LastPlayerSave'") != 0;
+
+        /// <summary>
+        /// The state 4 -> 5 gate's Save check: true when the setting is off, when no human is
+        /// playing (computers never press Save), or once Save has been pressed this turn.
+        /// </summary>
+        public bool LastPlayerSaved() =>
+            !LastPlayerSaveEnabled()
+            || GetIntFromDB("SELECT COUNT(*) FROM Robots WHERE Computer = 0") == 0
+            || GetIntFromDB("SELECT COALESCE(MAX(iValue), 0) FROM CurrentGameData WHERE sKey = 'ProgramsReady'") != 0;
+
+        /// <summary>
+        /// The robot whose phone shows the Save button, or 0 for none: the setting must be on
+        /// and the game programming (GameState 4). While exactly one human is still programming
+        /// (Status &lt;&gt; 4 and &lt; 9, the state 4 gate's test) it is that human; once every
+        /// human is Ready, the one who finished last (latest Robots.SubmittedAt). Computers are
+        /// never counted.
+        /// </summary>
+        public int SaveButtonRobotID()
+        {
+            if (GameState != 4 || !LastPlayerSaveEnabled()) return 0;
+            var programming = GetQueryResults(
+                "SELECT RobotID FROM Robots WHERE Computer = 0 AND Status <> 4 AND Status < 9");
+            if (programming.Rows.Count == 1) return Convert.ToInt32(programming.Rows[0][0]);
+            if (programming.Rows.Count > 1) return 0;
+            return GetIntFromDB(
+                "SELECT COALESCE((SELECT RobotID FROM Robots WHERE Computer = 0 AND Status = 4 " +
+                "ORDER BY SubmittedAt DESC, RobotID LIMIT 1), 0)");
+        }
+
+        /// <summary>
+        /// The Save press from robotID's phone: counted only when robotID is the last player
+        /// (SaveButtonRobotID) and every robot is Ready, the same count the state 4 gate uses,
+        /// so a Save pressed by anyone else, or before the program is complete, does nothing.
+        /// </summary>
+        public void MarkProgramsSaved(int robotID)
+        {
+            if (robotID == 0 || robotID != SaveButtonRobotID()) return;
+            if (GetIntFromDB("SELECT COUNT(*) FROM Robots WHERE Status <> 4 AND Status < 9") != 0) return;
+            ExecuteSQL("UPDATE CurrentGameData SET iValue = 1 WHERE sKey = 'ProgramsReady'");
+        }
+
+        /// <summary>The GM's Next State during programming: counts as the Save press.</summary>
+        public void MarkProgramsSavedByGm()
+        {
+            if (GameState != 4) return;
+            ExecuteSQL("UPDATE CurrentGameData SET iValue = 1 WHERE sKey = 'ProgramsReady'");
+        }
+
+        /// <summary>Clears the Save press: at lock-in, and when a game starts.</summary>
+        public void ClearProgramsSaved() =>
+            ExecuteSQL("UPDATE CurrentGameData SET iValue = 0 WHERE sKey = 'ProgramsReady'");
     }
 }

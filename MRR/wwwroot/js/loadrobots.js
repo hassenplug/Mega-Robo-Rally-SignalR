@@ -480,6 +480,8 @@ function showplayerprogram(pl) // show program for this line
         card.cid = Number(cardtag);
     }
 
+    updateSaveButton(rbt);
+
     var active = canProgram();
     // Show My Deck ('spam') is the Program Cards view with the deck rows (deckBody) under it.
     var deckView = rightPanelView === 'spam';
@@ -507,6 +509,35 @@ function showplayerprogram(pl) // show program for this line
 
     updateDirectionPicker(rbt);
     updateShutDownButton(rbt);
+}
+
+// ── Last player's Save button ────────────────────────────────────────────────
+// CurrentGameData LastPlayerSave setting: the server names the last human to finish programming
+// (datapacket.saverobotid, DataService.SaveButtonRobotID) and only that robot's phone shows a
+// Save button, in dealt-card slot 10 (always empty: 9 cards are dealt). The turn waits for it
+// (DataService.LastPlayerSaved). Greyed out until this robot is Ready; the server also ignores a
+// Save from any other robot.
+function lastPlayerSaveShown(rbt) {
+    return !!datapacket && datapacket.gamestate === 4 && !!datapacket.saverobotid
+        && datapacket.saverobotid === rbt.RobotID;
+}
+
+function updateSaveButton(rbt) {
+    var btn = document.getElementById('saveProgramBtn');
+    if (!btn) return;
+    var show = lastPlayerSaveShown(rbt);
+    var ready = rbt.StatusID === 4;
+    btn.style.display = show ? '' : 'none';
+    document.getElementById('Dealt9').style.display = show ? 'none' : '';
+    btn.disabled = !ready;
+    btn.style.backgroundColor = ready ? '#008000' : '#a0a0a0';
+    btn.style.color = '#ffffff';
+}
+
+function saveProgram() {
+    var btn = document.getElementById('saveProgramBtn');
+    if (!btn || btn.disabled) return;
+    SendUpdate(8, CurrentPlayer);
 }
 
 // ── Shutdown toggle ──────────────────────────────────────────────────────────

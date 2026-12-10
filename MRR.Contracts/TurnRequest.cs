@@ -55,5 +55,12 @@ namespace MRR
         /// front instead; the planner just consumes it. Keyed by RobotID.
         /// </summary>
         public Dictionary<int, List<MoveCard>> DrawPiles { get; set; } = [];
+
+        /// <summary>
+        /// The robot whose phone gets each phase's "Run Phase" prompt: the first human player by
+        /// Priority (Robots.Computer = 0), set by Master. 0, or a robot not in Players, falls
+        /// back to the first robot by Priority (MRR.Bot's own planning runs leave it 0).
+        /// </summary>
+        public int PhasePromptRobotID { get; set; }
     }
 }

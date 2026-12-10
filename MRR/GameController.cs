@@ -278,6 +278,7 @@ namespace MRR.Controller
             // No GameID column, and SaveToHistory only replaces one turn at a time, so without
             // this a longer earlier game's later turns would survive into this one.
             _dataService.ExecuteSQL("Delete from HistoryRobotTurns;");
+            _dataService.ClearProgramsSaved(); // a Save left over from a game ended mid-turn
 
             // Bypasses OperatorData entirely (install/todo.md "Operator Data Setup", decided
             // 2026-09-17): one placeholder row per physical robot base, RobotID==RobotBaseID --
@@ -409,8 +410,13 @@ namespace MRR.Controller
                             int playersProgramming = _dataService.GetIntFromDB("Select Count(*) from  Robots where (Status <> 4 and Status < 9)");
                             // MayLockIn: computer players (GameController.ComputerPlayers.cs) --
                             // true at once whenever a human was programming.
-                            if (playersProgramming == 0 && _dataService.AllRobotDirectionsChosen() && MayLockIn())
+                            // LastPlayerSaved: with the LastPlayerSave setting on, the last human must
+                            // also press Save (DataService.Players.cs). Checked before MayLockIn, so the
+                            // computer players' "humans done" time is the Save press.
+                            if (playersProgramming == 0 && _dataService.AllRobotDirectionsChosen()
+                                && _dataService.LastPlayerSaved() && MayLockIn())
                             {
+                                _dataService.ClearProgramsSaved();
                                 _dataService.LockAllRobotDirections();
                                 SetGameState(5);
                             }

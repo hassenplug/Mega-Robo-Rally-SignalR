@@ -55,6 +55,9 @@ namespace MRR.Services
                 Players          = GetPlayerStatesFromDB(),
                 GameCards        = GameCards,
                 OptionCards      = OptionCards,
+                PhasePromptRobotID = GetIntFromDB(
+                    "SELECT COALESCE(MIN(RobotID), 0) FROM Robots WHERE Computer = 0 AND Priority = " +
+                    "(SELECT MIN(Priority) FROM Robots WHERE Computer = 0)"),
             };
 
             foreach (var player in request.Players)
