@@ -3,11 +3,16 @@
 A handheld GM display: joins the game WiFi, polls the game server, and shows the GM page's
 information as swipeable screens. Design and decisions: [../documents/GM_STATION_DESIGN.md](../documents/GM_STATION_DESIGN.md).
 
-**Status (2026-12-10): version M2. It compiles and runs on the board (Home shows live data); its
-actions have not been tried against a real server yet.** Screens, in swipe order (the last wraps to
-Home): Home, Robots, Game, Standings (ranking by flags, from `/api/results`), Diagnostics, plus the
-Player messages panel and the robot sheet. Not built yet: Setup (Fill with Computers), Results, Board,
-dimming, alerts, Diagnostics settings (design doc §11, M3 onward).
+**Status (2026-12-11): M2 plus the Setup panel (part of M3). It compiles and runs on the board (the
+pages show live data); its actions, and Setup, have not been tried against a real server yet.** Screens, in swipe order (no wrap-around;
+the board starts on Home, the second): Standings (ranking by flags, from `/api/results`),
+Home, Robots, Game, Board (flag positions, from `/api/board/current`), Diagnostics, plus the Setup panel (state 1: seat claiming and Fill with Computers), the
+Player messages panel and the robot sheet. Not built yet: a detailed Results page (Standings covers
+the ranking), robot alerts, Diagnostics settings (the robot message timing table is built: swipe left
+on Diagnostics) (design doc §11, rest of M3
+and M4). Dimming is built: the screen dims to 25 after 60 s without a touch and wakes on a touch, a
+new player message, or state 1 starting. When a game ends the device scrolls to Standings by itself. A low device battery shows a toast at 20 % and 10 % (not
+charging).
 
 ## What it does (actions, M2)
 
@@ -35,10 +40,10 @@ list (state 4 only) are read-only.
   on core 0; LVGL runs on core 1, so a dead server never freezes touch.
 - Fetches `GET /api/robot/info` (location, facing, battery) every 2 s **only while the Robots
   screen is showing**.
-- **Header** (40 px): screen name, game state (`S4 Program`), a red `!n` badge when robots have a
+- **Header** (40 px): screen name, turn/phase (`Turn 9 Phase 3`), a red `!n` badge when robots have a
   pending player message, and a link dot (green = fresh data, red = stale). **Tap the header to go Home.**
-- **Swipe left/right** for the next/previous screen. **Drag up** for the detail of a screen, **drag
-  down** to scroll back. When the server cannot be reached the data is dimmed with a reason on top
+- **Drag up/down** for the next/previous screen (no wrap-around; the header tap goes Home).
+  **Swipe left** for the detail of a screen, **swipe right** to go back. When the server cannot be reached the data is dimmed with a reason on top
   ("Wi-Fi...", "Server...", "No data for 12 s").
 
 ## Libraries and versions

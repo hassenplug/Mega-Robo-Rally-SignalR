@@ -202,23 +202,33 @@ Portrait 410×502, black background (AMOLED: saves power, and the only way to li
 │                              │
 │   summary (level 0)          │  ← fits on one screen, no scrolling
 │                              │
-│   ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─    │  ← "more below": drag up to reach
+│                              │
 └──────────────────────────────┘
 ```
 
-Gestures, described by **finger movement** because "scroll" is ambiguous:
+Gestures, described by **finger movement** because "scroll" is ambiguous. **The axes were swapped
+2026-12-11** (the first version had screens on left/right and detail on up/down): screens are now
+rows of the tileview, so they change with up/down drags, and the detail is the column beside the
+summary.
 
 | Finger | Does |
 |---|---|
-| Swipe left / right | Next / previous screen. A swipe left on the **last** screen's summary wraps to Home (added 2026-12-10; forward only: a swipe right on Home does nothing) |
-| Drag **up** (phone-style scroll down) | From the summary, open that screen's **detail** (level 1); inside detail, scroll |
-| Drag **down** (phone-style scroll up) | Inside detail, scroll back up; at the top of detail, back to the summary. On a summary it does nothing |
-| Tap the header | Go to **Home**. This is the only way Home is reached by touch (decided 2026-12-10: no "drag down on a summary goes Home" gesture) |
+| Drag **up** | Next screen. No wrap-around: on the last screen it does nothing (a wrap gesture was tried 2026-12-11 and removed because it did not move smoothly) |
+| Drag **down** | Previous screen. On the first screen (Standings) it does nothing |
+| Swipe **left** | From the summary, open that screen's **detail** (level 1). Standings and Board have none |
+| Swipe **right** | From the detail, back to the summary. On a summary it does nothing |
+| Drag up / down inside a detail | Scrolls the detail text (a detail tile only allows going back, so it never changes screen) |
+| Tap the header | Go to **Home**. This is the only way Home is reached by touch (decided 2026-12-10) |
 
-Drag directions are as confirmed 2026-12-10: drag up for more, drag down to scroll back.
-
-Carousel order: **Home · Robots · Game · Standings · [contextual] · Diagnostics** (Robots and Game
-swapped 2026-12-10). **Standings** (added 2026-12-10): place, robot and flags touched, one level, no
+Carousel order: **Standings · Home · Robots · Game · Board · Diagnostics** (changed 2026-12-11;
+**Board** is a permanent page, one level: board name and a "Flag N, Row r Col c" line per flag, from
+`GET /api/board/current` once each time the page opens (no refresh while it stays open; retried every
+3 s only if that fetch fails), read-only, no Randomize). The board starts on **Home** (the second page) and a header tap returns to it; there is
+no wrap-around from the last page to the first. The header shows only the page name and the
+turn/phase (`Turn 9 Phase 3`, cut from `titlemsg`; blank when no game runs); the game state
+("State 8: Run") and its description sit on the Game page above Next State, and the server's title
+note ("- waiting for computer players") is added under the description. Pages carry no heading of
+their own. **Standings** (added 2026-12-10): place, robot and flags touched, one level, no
 detail. It polls `GET /api/results` every 3 s while shown and uses the server's own ordering (most
 flags, then who touched their last flag first, then seat), so it matches the GM Results view. Content stays at least 28 px in from the sides and bottom because the glass has large
 rounded corners (text near a corner was clipped on the first run). Contextual screens appear
@@ -226,6 +236,8 @@ only when they apply, so the carousel never has more than six:
 
 - state 1 → **Setup** (and the carousel jumps to it once on entry, as the GM page does),
 - no game running → **Results** (jumps once when a game stops; only if one was played) and **Board**.
+  *(Built 2026-12-11: when a running game stops, the device scrolls to **Standings**, wakes the screen
+  and fetches the final ranking. It does not jump on the first data after boot.)*
 
 Implementation fit: LVGL 9 `lv_tileview` gives the horizontal carousel with a scrollable column
 per screen. Vertical scrolling is the tileview's own; the header tap is a plain click handler that
@@ -234,9 +246,17 @@ sets the active tile to Home. No custom gesture handler is needed.
 ## 6. Screens
 
 ### Home
-- **Summary:** `titlemsg` (two lines, wraps); then six robot rows: connect dot (`ConnectStatusColor`), robot chip (`RobotColor`/`RobotColorFG`, "(CPU)"
-  when `Computer > 0`), `FlagEnergyCards` over a progress bar (`CurrentFlag / totalflags`), status chip
-  (`StatusToShow` on `StatusColor`).
+- **Summary (changed 2026-12-11):** no heading line (turn/phase is in the header) and no connection
+  light (that stays on Robots). Up to six robot rows that **share the screen height equally** (LVGL flex
+  grow; fewer robots means taller rows). Each row: robot chip (`RobotColor`/`RobotColorFG`, "(CPU)"
+  when `Computer > 0`) taking all the width the other two leave, then "F: N" (the F of F/E/C, i.e.
+  `CurrentFlag`) over a progress bar (`CurrentFlag / totalflags`), then the status chip
+  (`StatusToShow` on `StatusColor`). Text is **28 pt for all three** (the largest that fits: two
+  wrapped lines of 28 pt fill the 68 px chips, 30 pt would overflow). The list runs nearly edge to
+  edge on this page only (6 px margins; the glass may clip the corners of the first and last rows,
+  which was accepted 2026-12-11). Widths: name chip 170 px, flag column 68 px, status chip 148 px (the
+  widest single status word, "Respawn", is 132 px at 28 pt). The name ("Spinbot (CPU)") and the status ("Locked In", "Shut Down") wrap to two
+  lines rather than being cut with "...".
 - **Messages:** changed in M2: six robot rows fill the screen, so there is no room for a strip. A red
   `!n` badge in the header (any screen) opens a **Player messages** panel with one button per pending
   `PlayerMsg`: tap → confirm (`/api/player/3/{id}/0/0`). The panel closes itself when none are left. No
@@ -257,11 +277,18 @@ sets the active tile to Home. No custom gesture handler is needed.
 - **Summary:** per robot: connect dot, chip, `R# C#` + facing arrow (`Direction1.png` rotated by
   `DIRECTION_DEGREES` today; draw a plain arrow), battery %. Header buttons **Connect all** / **Disconnect all** (hold).
 - **Tap a row → robot sheet:** Connect/Disconnect, **Sit Out** (game running only), **Computer Player**
-  None→Expert, later **Align** (hold). Close with the Back chip or drag down.
+  None→Expert, later **Align** (hold). Close with the Close button.
 - **Detail:** `ConnectStatusDesc`, hostname per robot.
 
 ### Setup (state 1 only)
-- **Summary:** "Seat N is picking", number of open start positions, available bodies as coloured
+- **Built 2026-12-11 as a panel, not a carousel page** (it covers the body like the messages panel;
+  LVGL's tileview cannot hide a page without private internals). It opens by itself on entering state
+  1, closes when the state moves on, and the Game page shows a **Setup** button in place of Next State
+  during state 1 to reopen it. It shows "Seat N is picking", the unpicked count, the free bodies as
+  chips, a Computers stepper (0 to the open positions, default all), a Level stepper (Beginner to
+  Expert, default Normal) and **Fill and start (hold)**. Refuses when every robot is picked or nobody
+  would be playing, as the GM page does. Not yet tried against a game in state 1.
+- **Planned summary:** "Seat N is picking", number of open start positions, available bodies as coloured
   chips (view only), **Fill with Computers**: count stepper (0 to open positions), level stepper
   (Beginner–Expert, default Normal), **Start** (hold). Same call as the GM page
   (`/api/state/fillcomputers/{level}?count=N`); no-one-playing check as in `fillComputers()`.
@@ -278,7 +305,10 @@ sets the active tile to Home. No custom gesture handler is needed.
 - **Summary:** Wi-Fi SSID and RSSI, server reachable, last `/api/state` age and round-trip ms, firmware
   version, device battery and charging; toggles for **Align** and **Program Screen**.
 - **Detail:** robot-message timing table (Ack, Poll, Move, avg/max; slow averages red as today), server
-  gap, **Reset** (hold), screen dim timeout, **Restart device**.
+  gap, **Reset** (hold), screen dim timeout, **Restart device**. *(Table and server gap built
+  2026-12-11: `GET /api/timing` every 5 s while this detail is open; Ack and Poll averages over 100 ms
+  are red. Not built: Reset, since `/api/timing/reset` is a POST and the device only sends GETs; dim
+  timeout; Restart device.)*
 
 ## 7. Firmware architecture
 
@@ -292,8 +322,12 @@ sets the active tile to Home. No custom gesture handler is needed.
   optimistically and reconcile on the next poll (as the GM page does for Sit Out and direction taps).
 - **Link lost:** after N failed polls, grey the data, show the age ("stale 12 s"), disable every
   action, and keep retrying with backoff. Recovery needs no reboot.
-- **Power:** the unit is used in its watch case with its battery (decided 2026-12-10), so battery life
-  matters: dim after ~60 s without touch (never fully off during a running game); wake on touch, PWR
+- **Power:** *(dimming built 2026-12-11: brightness 160 to 25 after 60 s without a touch, back on a
+  touch, a new player message or state 1 starting; it never turns the screen off. Low battery: built
+  2026-12-11 as a 6 s toast (with a screen wake) once at 20 % and once at 10 %, not charging; re-armed
+  by charging or recovering above 25 %; the percentage is on Diagnostics, not in the header, which
+  has no room. Not built: PWR-button wake.)* The unit is used in its watch case with its battery (decided
+  2026-12-10), so battery life matters: dim after ~60 s without touch (never fully off during a running game); wake on touch, PWR
   press, or a new attention item. USB-C charges it (the board charges through the AXP2101; charge
   current and battery size are not stated by Waveshare, so measure runtime in M4). Show battery % in the
   header when it is low.

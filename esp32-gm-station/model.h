@@ -34,6 +34,14 @@ struct RobotView {
   int      battery = 0, row = 0, col = 0, dir = 0;  // dir: 1 Up, 2 Right, 3 Down, 4 Left
 };
 
+constexpr int MAX_BODIES = 8;   // robot bodies still free to pick during seat claiming
+
+// An unclaimed robot body (GameConfig.AvailableRobots). Only sent while the game is in state 1.
+struct BodyView {
+  char     name[16] = {};
+  uint32_t color = 0x808080, fg = 0xFFFFFF;
+};
+
 struct Snapshot {
   bool     valid = false;           // at least one good /api/state
   uint32_t version = 0;             // bumps on every change, so the UI can skip redundant work
@@ -42,6 +50,11 @@ struct Snapshot {
   int      totalFlags = 0;
   int      nRobots = 0;
   RobotView robots[MAX_ROBOTS];
+  // Seat claiming (gamestate 1 only; zero otherwise): GameConfig in the payload.
+  int      playerToSelect = 0;      // the seat whose turn it is to pick
+  int      openPositions = 0;       // start positions nobody has claimed yet
+  int      nBodies = 0;
+  BodyView bodies[MAX_BODIES];
 };
 
 // One line of the Standings screen, from GET /api/results (already sorted the way the GM page's
@@ -62,6 +75,30 @@ struct Standings {
   int      totalFlags = 0;          // flags per lap
   int      n = 0;
   StandingRow rows[MAX_ROBOTS];
+};
+
+// The current board's flags, from GET /api/board/current (the Board screen; read-only).
+constexpr int MAX_FLAGS = 8;
+struct FlagPos { int flag = 0, row = 0, col = 0; };   // row/col are 0-based, as on Turn History
+struct BoardView {
+  bool     valid = false;           // at least one good /api/board/current
+  uint32_t version = 0;             // bumps on every change
+  char     name[32] = {};
+  int      n = 0;
+  FlagPos  flags[MAX_FLAGS];
+};
+
+// Robot message timing, from GET /api/timing (the Diagnostics detail). All values are milliseconds.
+constexpr int MAX_TIMING_ROWS = 6;
+struct TimingStat { int count = 0, avg = 0, max = 0; };
+struct TimingRow  { int id = 0; TimingStat ack, poll, move; };   // ws_cmd reply, ws_status poll, a whole command
+struct Timing {
+  bool       valid = false;         // at least one good /api/timing
+  uint32_t   version = 0;           // bumps on every change
+  char       since[24] = {};        // when the server's counters started
+  TimingStat gap;                   // time in the server between robot commands
+  int        n = 0;
+  TimingRow  rows[MAX_TIMING_ROWS];
 };
 
 struct LinkStats {

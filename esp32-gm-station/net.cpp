@@ -5,6 +5,8 @@
 //   GET /api/state       every POLL_INTERVAL_MS -- the same JSON as /api/alldata, no broadcast
 //   GET /api/robot/info  every 2 s, only while the Robots screen is showing
 //   GET /api/results     every 3 s, only while the Standings screen is showing
+//   GET /api/board/current  once each time the Board screen opens
+//   GET /api/timing      every 5 s, only while the Diagnostics detail is showing
 #include "net.h"
 
 #include <WiFi.h>
@@ -26,6 +28,12 @@ static QueueHandle_t     g_actionQueue;
 static volatile bool     g_wantInfo = false;
 static volatile bool     g_wantStand = false;
 static volatile bool     g_standNow = false;   // the Standings screen just opened: fetch at once
+static BoardView         g_board;
+static volatile bool     g_wantBoard = false;
+static volatile bool     g_boardNow = false;
+static Timing            g_timing;
+static volatile bool     g_wantTiming = false;
+static volatile bool     g_timingNow = false;
 static volatile bool     g_wantGames = false;
 static volatile bool     g_pollSoon = false;   // an action just finished: refresh the state now
 
@@ -86,6 +94,12 @@ static const JsonDocument& stateFilter() {
                           "PlayerMsg", "OperatorName", "PlayerSeat", "Priority", "Energy",
                           "CardCount", "Computer", "ShutDown"})
       r[k] = true;
+    // Seat claiming (state 1): who picks, the open start positions (only their number is used), free bodies.
+    JsonObject g = filter["GameConfig"].to<JsonObject>();
+    g["PlayerToSelect"] = true;
+    g["AvailableStartPositions"] = true;
+    JsonObject b = g["AvailableRobots"][0].to<JsonObject>();
+    for (const char* k : {"Name", "Color", "ColorFG"}) b[k] = true;
   }
   return filter;
 }
@@ -128,6 +142,19 @@ static bool parseState(const String& body, Snapshot& out) {
     v.cards = r["CardCount"] | 0;
     v.computer = r["Computer"] | 0;
     v.shutDown = r["ShutDown"] | 0;
+  }
+
+  JsonObjectConst cfg = doc["GameConfig"];   // null outside state 1
+  if (!cfg.isNull()) {
+    out.playerToSelect = cfg["PlayerToSelect"] | 0;
+    out.openPositions = (int)cfg["AvailableStartPositions"].as<JsonArrayConst>().size();
+    for (JsonObjectConst b : cfg["AvailableRobots"].as<JsonArrayConst>()) {
+      if (out.nBodies >= MAX_BODIES) break;
+      BodyView& v = out.bodies[out.nBodies++];
+      copyStr(v.name, sizeof v.name, b["Name"] | "");
+      v.color = hexColor(b["Color"] | "", 0x808080);
+      v.fg = hexColor(b["ColorFG"] | "", 0xFFFFFF);
+    }
   }
   return true;
 }
@@ -236,6 +263,73 @@ static void pollStandings() {
   xSemaphoreGive(g_mtx);
 }
 
+// ---- /api/board/current ------------------------------------------------------------------------
+
+// {"boardId":3,"boardName":"...","flags":[{"flag":1,"row":2,"col":4}, ...]}  (flags ordered by number)
+static bool pollBoard() {
+  String body;
+  uint32_t rtt = 0;
+  if (!httpGet(baseUrl() + "/api/board/current", body, rtt)) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return false;
+
+  BoardView tmp;
+  memset((void*)&tmp, 0, sizeof tmp);
+  tmp.valid = true;
+  copyStr(tmp.name, sizeof tmp.name, doc["boardName"] | "");
+  for (JsonObject f : doc["flags"].as<JsonArray>()) {
+    if (tmp.n >= MAX_FLAGS) break;
+    FlagPos& p = tmp.flags[tmp.n++];
+    p.flag = f["flag"] | 0;
+    p.row = f["row"] | 0;
+    p.col = f["col"] | 0;
+  }
+
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  uint32_t version = g_board.version;
+  tmp.version = version;
+  if (memcmp(&tmp, &g_board, sizeof tmp) != 0) { g_board = tmp; g_board.version = version + 1; }
+  xSemaphoreGive(g_mtx);
+  return true;
+}
+
+// ---- /api/timing -------------------------------------------------------------------------------
+
+static void readStat(JsonVariantConst v, TimingStat& s) {
+  s.count = v["count"] | 0;
+  s.avg = v["avgMs"] | 0;
+  s.max = v["maxMs"] | 0;
+}
+
+// {"since":"...","serverGap":{count,lastMs,avgMs,maxMs},"robots":[{robotID,ack{..},status{..},command{..}}]}
+static void pollTiming() {
+  String body;
+  uint32_t rtt = 0;
+  if (!httpGet(baseUrl() + "/api/timing", body, rtt)) return;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return;
+
+  Timing tmp;
+  memset((void*)&tmp, 0, sizeof tmp);
+  tmp.valid = true;
+  copyStr(tmp.since, sizeof tmp.since, doc["since"] | "");
+  readStat(doc["serverGap"], tmp.gap);
+  for (JsonObject r : doc["robots"].as<JsonArray>()) {
+    if (tmp.n >= MAX_TIMING_ROWS) break;
+    TimingRow& t = tmp.rows[tmp.n++];
+    t.id = r["robotID"] | 0;
+    readStat(r["ack"], t.ack);
+    readStat(r["status"], t.poll);
+    readStat(r["command"], t.move);
+  }
+
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  uint32_t version = g_timing.version;
+  tmp.version = version;
+  if (memcmp(&tmp, &g_timing, sizeof tmp) != 0) { g_timing = tmp; g_timing.version = version + 1; }
+  xSemaphoreGive(g_mtx);
+}
+
 // ---- /api/gamedata -----------------------------------------------------------------------------
 
 // {"games":[{"GameDataID":1,"Description":"..."}, ...]}
@@ -311,7 +405,7 @@ static void netTask(void*) {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   uint32_t wifiSince = millis();
-  uint32_t nextPoll = 0, nextInfo = 0, nextStats = 0, nextGames = 0, nextStand = 0;
+  uint32_t nextPoll = 0, nextInfo = 0, nextStats = 0, nextGames = 0, nextStand = 0, nextBoard = 0, nextTiming = 0;
 
   for (;;) {
     uint32_t now = millis();
@@ -338,6 +432,15 @@ static void netTask(void*) {
     if (g_wantInfo && now >= nextInfo) { pollInfo(); nextInfo = millis() + 2000; }
     if (g_standNow) { g_standNow = false; nextStand = 0; }
     if (g_wantStand && now >= nextStand) { pollStandings(); nextStand = millis() + 3000; }
+    if (g_timingNow) { g_timingNow = false; nextTiming = 0; }
+    if (g_wantTiming && now >= nextTiming) { pollTiming(); nextTiming = millis() + 5000; }
+    // The board is fetched once each time its page opens (retrying every 3 s only if that fails).
+    static bool boardPending = false;
+    if (g_boardNow) { g_boardNow = false; boardPending = true; nextBoard = 0; }
+    if (!g_wantBoard) boardPending = false;
+    if (boardPending && now >= nextBoard) {
+      if (pollBoard()) boardPending = false; else nextBoard = millis() + 3000;
+    }
     if (g_wantGames && now >= nextGames) {
       if (pollGames()) g_wantGames = false;
       nextGames = millis() + 3000;   // on failure, try again in 3 s
@@ -395,6 +498,30 @@ void netWantRobotInfo(bool on) { g_wantInfo = on; }
 void netWantStandings(bool on) {
   if (on && !g_wantStand) g_standNow = true;
   g_wantStand = on;
+}
+
+void netWantTiming(bool on) {
+  if (on && !g_wantTiming) g_timingNow = true;
+  g_wantTiming = on;
+}
+
+bool netGetTiming(Timing& out) {
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  out = g_timing;
+  xSemaphoreGive(g_mtx);
+  return out.valid;
+}
+
+void netWantBoard(bool on) {
+  if (on && !g_wantBoard) g_boardNow = true;
+  g_wantBoard = on;
+}
+
+bool netGetBoard(BoardView& out) {
+  xSemaphoreTake(g_mtx, portMAX_DELAY);
+  out = g_board;
+  xSemaphoreGive(g_mtx);
+  return out.valid;
 }
 
 bool netGetStandings(Standings& out) {

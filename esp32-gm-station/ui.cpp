@@ -32,11 +32,16 @@ static const int PAD      = 28;
 static const int PAD_TOP  = 6;
 static const int PAD_BOT  = 28;
 static const int INNER_W  = SCREEN_W - 2 * PAD;
+static const int HDR_TP_X       = -98;           // header turn/phase: right edge, clear of the link dot
+static const int HDR_TP_X_BADGE = -132;          // ... and clear of the message badge as well
+static const int HOME_PAD  = 6;                  // the Home list runs nearly edge to edge
+static const int HOME_W    = SCREEN_W - 2 * HOME_PAD;
 static const int PANEL_PAD = 24;                 // panels (messages, robot sheet)
 static const int PANEL_W   = SCREEN_W - 2 * PANEL_PAD;
 
-enum ScreenId { SCR_HOME, SCR_ROBOTS, SCR_GAME, SCR_STANDINGS, SCR_DIAG, SCR_COUNT };
-static const char* SCREEN_NAMES[SCR_COUNT] = {"Home", "Robots", "Game", "Standings", "Diagnostics"};
+// Swipe order. The board starts on, and a header tap returns to, SCR_HOME (the second page).
+enum ScreenId { SCR_STANDINGS, SCR_HOME, SCR_ROBOTS, SCR_GAME, SCR_BOARD, SCR_DIAG, SCR_COUNT };
+static const char* SCREEN_NAMES[SCR_COUNT] = {"Standings", "Home", "Robots", "Game", "Board", "Diagnostics"};
 
 // Padding for a summary/detail tile: side and bottom margins clear of the rounded corners.
 static void padTile(lv_obj_t* o) {
@@ -60,13 +65,21 @@ static const int ST_WAITING = 1, ST_READY_TO_PROGRAM = 2, ST_PROGRAMMING = 3;
 
 // ---- widget state ------------------------------------------------------------------------------
 static lv_obj_t *g_tv, *g_header, *g_hdrName, *g_hdrState, *g_hdrBadge, *g_hdrDot, *g_overlay, *g_overlayLbl;
-static lv_obj_t *g_title, *g_homeDetail, *g_robotsDetail, *g_diagInfo, *g_diagDetail;
-static lv_obj_t *g_gmTitle, *g_gmReady, *g_gmRunning, *g_gmStopped, *g_gmNote, *g_gameDetail;
+static lv_obj_t *g_homeDetail, *g_robotsDetail, *g_diagInfo, *g_diagDetail;
+static lv_obj_t *g_gmTitle, *g_gmState, *g_gmDesc, *g_gmReady, *g_gmRunning, *g_gmStopped, *g_gmNote, *g_gameDetail;
 static lv_obj_t *g_btnNext, *g_btnNextLbl, *g_dd;
 static lv_obj_t *g_toast, *g_toastLbl;
 static lv_obj_t *g_msgPanel, *g_msgList;
 static lv_obj_t *g_sheet, *g_shChip, *g_shChipLbl, *g_shConn, *g_shConnLbl, *g_shSit, *g_shSitLbl;
 static lv_obj_t *g_shLevel[6];
+// Setup panel (state 1: players are claiming seats and robots).
+static lv_obj_t *g_setupPanel, *g_setSeat, *g_setHint, *g_setCount, *g_setLevel, *g_btnSetup;
+static lv_obj_t *g_setBody[MAX_BODIES], *g_setBodyLbl[MAX_BODIES];
+static int g_fillCount = 0;               // computers to add (0 to the open positions)
+static int g_fillMax = -1;                // open positions the count was last fitted to; -1 = not yet
+static int g_fillLevel = 3;               // 1 Beginner .. 5 Expert; Normal like the GM page
+static const char* FILL_LEVELS[5] = {"Beginner", "Easy", "Normal", "Hard", "Expert"};
+static void updateSetup();
 
 static int  g_screen = 0;                 // the active column
 static int  g_devPct = -1;
@@ -99,6 +112,16 @@ static StandRow g_stand[MAX_ROBOTS];
 static lv_obj_t *g_standSub;
 static Standings g_standData;
 static uint32_t g_standVersion = 0;       // 0 = nothing drawn yet
+
+struct TimingRowUi { lv_obj_t *row = nullptr, *chip = nullptr, *chipLbl = nullptr, *cell[3] = {nullptr, nullptr, nullptr}; };
+static TimingRowUi g_tmRows[MAX_TIMING_ROWS + 1];   // [MAX_TIMING_ROWS] is the heading row
+static uint32_t g_timingVersion = 0;
+static bool g_diagDetailOpen = false;               // the Diagnostics detail tile is the active one
+
+struct FlagRow { lv_obj_t *row = nullptr, *num = nullptr, *pos = nullptr; };
+static FlagRow g_flagRows[MAX_FLAGS];
+static lv_obj_t *g_boardSub;
+static uint32_t g_boardVersion = 0;
 
 // ---- helpers -----------------------------------------------------------------------------------
 
@@ -186,8 +209,8 @@ static lv_obj_t* mkDot(lv_obj_t* parent, int d) {
   return o;
 }
 
-// A scrolling column for a detail tile: drag up to scroll; at the top, a drag down chains to the
-// tileview and goes back to the summary.
+// A scrolling column for a detail tile: drag up/down scrolls the text; a swipe right chains to the
+// tileview and goes back to the summary (the detail tile only allows that one direction).
 static lv_obj_t* mkDetail(lv_obj_t* tile) {
   lv_obj_t* c = lv_obj_create(tile);
   lv_obj_set_size(c, SCREEN_W, BODY_H);
@@ -291,6 +314,25 @@ static const char* stateLong(int gs) {
   }
 }
 
+// titlemsg is "Turn 9", "Turn 9 Phase 3", either followed by the server's note, or "Game Setup".
+// tp gets the turn/phase part (for the header), note whatever follows it.
+static void splitTitle(const char* t, char* tp, size_t tpCap, char* note, size_t noteCap) {
+  const char* p = t;
+  if (strncmp(t, "Turn ", 5) == 0) {
+    p = t + 5;
+    while (*p >= '0' && *p <= '9') p++;
+    if (strncmp(p, " Phase ", 7) == 0) { p += 7; while (*p >= '0' && *p <= '9') p++; }
+  } else {
+    p = t + strlen(t);   // "Game Setup" and anything else: all of it is the heading
+  }
+  size_t n = (size_t)(p - t);
+  if (n >= tpCap) n = tpCap - 1;
+  memcpy(tp, t, n);
+  tp[n] = '\0';
+  while (*p == ' ') p++;
+  strlcpy(note, p, noteCap);
+}
+
 static const char* dirSymbol(int d) {
   switch (d) { case 1: return LV_SYMBOL_UP; case 2: return LV_SYMBOL_RIGHT;
                case 3: return LV_SYMBOL_DOWN; case 4: return LV_SYMBOL_LEFT; default: return "?"; }
@@ -375,30 +417,54 @@ static void onSheetLevel(lv_event_t* e) {
   doAction("Computer", path);
 }
 
+// Fill with Computers (state 1): the same call as the GM page. The server turns the first N unpicked
+// robots into computers at the level, removes the rest of the unpicked ones and starts the game.
+static void onFill(lv_event_t*) {
+  const Snapshot& s = g_snap;
+  int picked = s.nRobots - s.openPositions;
+  if (s.gamestate != 1) { toast("Not choosing seats now"); return; }
+  if (s.openPositions <= 0) { toast("Every robot is already picked"); return; }
+  if (picked + g_fillCount <= 0) { toast("Nobody would be playing"); return; }   // as the GM page refuses
+  char path[64];
+  snprintf(path, sizeof path, "/api/state/fillcomputers/%d?count=%d", g_fillLevel, g_fillCount);
+  doAction("Fill with computers", path);
+}
+
+static void onCountStep(lv_event_t* e) {
+  g_fillCount = constrain(g_fillCount + (int)(intptr_t)lv_event_get_user_data(e), 0, g_snap.openPositions);
+  updateSetup();
+}
+
+static void onLevelStep(lv_event_t* e) {
+  g_fillLevel = constrain(g_fillLevel + (int)(intptr_t)lv_event_get_user_data(e), 1, 5);
+  updateSetup();
+}
+
 // ---- event handlers: navigation and panels -----------------------------------------------------
 
-static void goHome() { lv_tileview_set_tile_by_index(g_tv, 0, 0, LV_ANIM_ON); }
+// Tile layout (changed 2026-12-11): one ROW per screen, so dragging up/down changes screen; column 0
+// is the summary and column 1 the detail, reached by swiping left and left again by swiping right.
+static void goHome() { lv_tileview_set_tile_by_index(g_tv, 0, SCR_HOME, LV_ANIM_ON); }
 static void onHeaderClick(lv_event_t*) { goHome(); }
 
-// A swipe left on the last screen's summary wraps round to Home. The tileview cannot scroll that way
-// (no tile to the right), so the swipe arrives as a gesture; gestures bubble up to the screen object.
-static void onScreenGesture(lv_event_t*) {
-  if (lv_indev_get_gesture_dir(lv_indev_active()) != LV_DIR_LEFT) return;
-  if (!lv_obj_has_flag(g_msgPanel, LV_OBJ_FLAG_HIDDEN) || !lv_obj_has_flag(g_sheet, LV_OBJ_FLAG_HIDDEN)) return;
-  lv_obj_t* t = lv_tileview_get_tile_active(g_tv);
-  if (lv_obj_get_x(t) / SCREEN_W == SCR_COUNT - 1 && lv_obj_get_y(t) == 0) goHome();
-}
+// There is no wrap-around from the last screen to the first (a gesture handler for it was tried and
+// removed 2026-12-11: it did not move smoothly). Home is one header tap away.
 
 static void onTileChange(lv_event_t*) {
   lv_obj_t* t = lv_tileview_get_tile_active(g_tv);
-  g_screen = lv_obj_get_x(t) / SCREEN_W;
+  g_screen = lv_obj_get_y(t) / BODY_H;
   if (g_screen < 0 || g_screen >= SCR_COUNT) g_screen = 0;
   setText(g_hdrName, SCREEN_NAMES[g_screen]);
   netWantRobotInfo(g_screen == SCR_ROBOTS);                          // location/battery only while shown
   netWantStandings(g_screen == SCR_STANDINGS);                       // ranking only while shown
+  netWantBoard(g_screen == SCR_BOARD);                               // flag positions only while shown
+  g_diagDetailOpen = g_screen == SCR_DIAG && lv_obj_get_x(t) != 0;   // column 1 is the detail
+  netWantTiming(g_diagDetailOpen);                                   // timing only while that detail shows
   if (g_screen == SCR_GAME && g_snap.gamestate == GAMESTATE_NO_GAME) netRequestGames();   // refresh the picker
 }
 
+static void openSetup(lv_event_t*) { lv_obj_remove_flag(g_setupPanel, LV_OBJ_FLAG_HIDDEN); updateSetup(); }
+static void closeSetup(lv_event_t*) { lv_obj_add_flag(g_setupPanel, LV_OBJ_FLAG_HIDDEN); }
 static void openMessages(lv_event_t*) { g_msgKey[0] = '\0'; lv_obj_remove_flag(g_msgPanel, LV_OBJ_FLAG_HIDDEN); }
 static void closeMessages(lv_event_t*) { lv_obj_add_flag(g_msgPanel, LV_OBJ_FLAG_HIDDEN); }
 static void closeSheet(lv_event_t*) { g_sheetRobot = 0; lv_obj_add_flag(g_sheet, LV_OBJ_FLAG_HIDDEN); }
@@ -422,22 +488,37 @@ static void onDropdownOpen(lv_event_t*) {
 
 static void buildRobotRow(lv_obj_t* parent, RobotRow& r, bool homeStyle) {
   r.row = mkRow(parent);
-  r.dot = mkDot(r.row, 14);
-  mkChip(r.row, 112, 42, &lv_font_montserrat_18, &r.chip, &r.chipLbl);
   if (homeStyle) {
-    lv_obj_t* mid = mkBox(r.row, 88, 44);
+    // Home: no connection light, rows sharing the screen height equally. Text is as large as the rows
+    // allow: 28 pt for the name, the flag and the status. Two lines of 28 pt (30 px each) still fit
+    // the 64 px chips, so the name ("Spinbot (CPU)") and the status ("Locked In") may wrap; 30 pt
+    // would overflow two lines. The widest single status word ("Respawn", 132 px at 28 pt) fits the
+    // status chip's label. Widths (measured from the font data) add up to the 342 px of the row.
+    // The Home list is wider than the other pages (HOME_PAD from the edge instead of PAD); its
+    // corners may be clipped by the glass, which is fine here. Widths: 170 + 68 + 148 + 2 gaps of 4
+    // = 394 = HOME_W minus the row's 2 px padding.
+    lv_obj_set_width(r.row, HOME_W);
+    lv_obj_set_flex_grow(r.row, 1);
+    lv_obj_set_style_pad_all(r.row, 2, 0);
+    lv_obj_set_style_pad_column(r.row, 4, 0);
+    mkChip(r.row, 170, 68, &lv_font_montserrat_28, &r.chip, &r.chipLbl);
+    lv_label_set_long_mode(r.chipLbl, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_t* mid = mkBox(r.row, 68, 68);
     lv_obj_set_flex_flow(mid, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(mid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_flex_align(mid, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(mid, 4, 0);
-    r.a = mkLabel(mid, &lv_font_montserrat_18, COL_TEXT);
+    r.a = mkLabel(mid, &lv_font_montserrat_28, COL_TEXT);   // "F: 2": only the F of F/E/C, same size as the name
     r.bar = lv_bar_create(mid);
-    lv_obj_set_size(r.bar, 80, 6);
+    lv_obj_set_size(r.bar, 62, 6);
     lv_bar_set_range(r.bar, 0, 100);
     lv_obj_set_style_bg_color(r.bar, rgb(0x404040), 0);
     lv_obj_set_style_bg_color(r.bar, rgb(0x8FD18F), LV_PART_INDICATOR);
-    mkChip(r.row, 108, 42, &lv_font_montserrat_16, &r.b, &r.bLbl);
+    mkChip(r.row, 148, 68, &lv_font_montserrat_28, &r.b, &r.bLbl);
+    lv_label_set_long_mode(r.bLbl, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_color(r.bLbl, rgb(0x000000), 0);
   } else {
+    r.dot = mkDot(r.row, 14);
+    mkChip(r.row, 112, 42, &lv_font_montserrat_18, &r.chip, &r.chipLbl);
     r.a = mkLabel(r.row, &lv_font_montserrat_20, COL_TEXT);
     lv_obj_set_width(r.a, 112);
     mkChip(r.row, 80, 42, &lv_font_montserrat_22, &r.b, &r.bLbl);
@@ -446,16 +527,15 @@ static void buildRobotRow(lv_obj_t* parent, RobotRow& r, bool homeStyle) {
 }
 
 static void buildHome(lv_obj_t* summary, lv_obj_t* detail) {
-  padTile(summary);
+  // Nearly edge to edge: the corners of the first and last rows can be clipped by the glass (OK here).
+  lv_obj_set_style_pad_left(summary, HOME_PAD, 0);
+  lv_obj_set_style_pad_right(summary, HOME_PAD, 0);
+  lv_obj_set_style_pad_top(summary, 4, 0);
+  lv_obj_set_style_pad_bottom(summary, HOME_PAD, 0);
   lv_obj_set_flex_flow(summary, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(summary, 4, 0);
+  lv_obj_set_style_pad_row(summary, 2, 0);               // little space between the rows
   lv_obj_remove_flag(summary, LV_OBJ_FLAG_SCROLLABLE);   // the tileview scrolls, not the tile
 
-  g_title = mkLabel(summary, &lv_font_montserrat_22, COL_TEXT);
-  lv_obj_set_width(g_title, INNER_W);
-  lv_obj_set_height(g_title, 52);
-  lv_label_set_long_mode(g_title, LV_LABEL_LONG_MODE_DOTS);
-  lv_label_set_text(g_title, "Waiting for server...");
   for (int i = 0; i < MAX_ROBOTS; i++) buildRobotRow(summary, g_home[i], true);
 
   lv_obj_t* col = mkDetail(detail);
@@ -469,19 +549,26 @@ static void buildGame(lv_obj_t* summary, lv_obj_t* detail) {
   lv_obj_remove_flag(summary, LV_OBJ_FLAG_SCROLLABLE);
   const int w = INNER_W;
 
-  g_gmTitle = mkLabel(summary, &lv_font_montserrat_20, COL_DIM);
-  lv_obj_set_width(g_gmTitle, w);
-  lv_label_set_long_mode(g_gmTitle, LV_LABEL_LONG_MODE_DOTS);
-  g_gmReady = mkLabel(summary, &lv_font_montserrat_22, rgb(0x80FF80));
-  lv_label_set_text(g_gmReady, "");
-
-  // A game is running: Next State (tap, then tap again) and End Game (hold).
-  g_gmRunning = mkBox(summary, w, 230);
+  // A game is running: the state and what it means, who is ready, then Next State (tap, then tap
+  // again) and End Game (hold). The turn and phase are in the header.
+  g_gmRunning = mkBox(summary, w, 10);
+  lv_obj_set_height(g_gmRunning, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(g_gmRunning, LV_FLEX_FLOW_COLUMN);
-  lv_obj_set_style_pad_row(g_gmRunning, 14, 0);
-  g_btnNext = mkButton(g_gmRunning, w, 84, 0x2060C0, "Next State", &lv_font_montserrat_28, &g_btnNextLbl);
+  lv_obj_set_style_pad_row(g_gmRunning, 10, 0);
+  g_gmState = mkLabel(g_gmRunning, &lv_font_montserrat_28, COL_TEXT);
+  lv_label_set_text(g_gmState, "");
+  g_gmDesc = mkLabel(g_gmRunning, &lv_font_montserrat_20, COL_DIM);
+  lv_obj_set_width(g_gmDesc, w);
+  lv_label_set_long_mode(g_gmDesc, LV_LABEL_LONG_MODE_WRAP);
+  lv_label_set_text(g_gmDesc, "");
+  g_gmReady = mkLabel(g_gmRunning, &lv_font_montserrat_22, rgb(0x80FF80));
+  lv_label_set_text(g_gmReady, "");
+  g_btnSetup = mkButton(g_gmRunning, w, 80, 0x004080, "Setup", &lv_font_montserrat_28);   // state 1 only
+  lv_obj_add_event_cb(g_btnSetup, openSetup, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_flag(g_btnSetup, LV_OBJ_FLAG_HIDDEN);
+  g_btnNext = mkButton(g_gmRunning, w, 80, 0x2060C0, "Next State", &lv_font_montserrat_28, &g_btnNextLbl);
   lv_obj_add_event_cb(g_btnNext, onNextState, LV_EVENT_CLICKED, nullptr);
-  lv_obj_t* endBtn = mkButton(g_gmRunning, w, 84, 0xB02020, "End Game (hold)", &lv_font_montserrat_28);
+  lv_obj_t* endBtn = mkButton(g_gmRunning, w, 80, 0xB02020, "End Game (hold)", &lv_font_montserrat_28);
   lv_obj_add_event_cb(endBtn, onEndGame, LV_EVENT_LONG_PRESSED, nullptr);
   lv_obj_add_event_cb(endBtn, onHoldHint, LV_EVENT_SHORT_CLICKED, nullptr);
   g_gmNote = mkLabel(g_gmRunning, &lv_font_montserrat_16, COL_DIM);
@@ -490,9 +577,14 @@ static void buildGame(lv_obj_t* summary, lv_obj_t* detail) {
   lv_label_set_text(g_gmNote, "");
 
   // No game: pick one and start it (hold).
-  g_gmStopped = mkBox(summary, w, 230);
+  g_gmStopped = mkBox(summary, w, 10);
+  lv_obj_set_height(g_gmStopped, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(g_gmStopped, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(g_gmStopped, 14, 0);
+  g_gmTitle = mkLabel(g_gmStopped, &lv_font_montserrat_20, COL_DIM);
+  lv_label_set_text(g_gmTitle, "No game running. Pick one and start it.");
+  lv_obj_set_width(g_gmTitle, w);
+  lv_label_set_long_mode(g_gmTitle, LV_LABEL_LONG_MODE_WRAP);
   g_dd = lv_dropdown_create(g_gmStopped);
   lv_obj_set_width(g_dd, w);
   lv_obj_set_style_text_font(g_dd, &lv_font_montserrat_22, 0);
@@ -588,6 +680,52 @@ static void updateStandings() {
   }
 }
 
+// Board: the current board's name and where its flags are (read-only; one level).
+static void buildBoard(lv_obj_t* summary) {
+  padTile(summary);
+  lv_obj_set_flex_flow(summary, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(summary, 4, 0);
+  lv_obj_remove_flag(summary, LV_OBJ_FLAG_SCROLLABLE);
+
+  g_boardSub = mkLabel(summary, &lv_font_montserrat_18, COL_DIM);
+  lv_obj_set_width(g_boardSub, INNER_W);
+  lv_label_set_long_mode(g_boardSub, LV_LABEL_LONG_MODE_DOTS);
+  lv_label_set_text(g_boardSub, "Loading...");
+
+  for (int i = 0; i < MAX_FLAGS; i++) {
+    FlagRow& f = g_flagRows[i];
+    f.row = mkBox(summary, INNER_W, 40);
+    lv_obj_set_style_radius(f.row, 8, 0);
+    setBg(f.row, 0x181818);
+    lv_obj_set_style_pad_left(f.row, 12, 0);
+    lv_obj_set_flex_flow(f.row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(f.row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(f.row, 12, 0);
+    f.num = mkLabel(f.row, &lv_font_montserrat_22, COL_TEXT);
+    lv_obj_set_width(f.num, 90);
+    f.pos = mkLabel(f.row, &lv_font_montserrat_22, rgb(0xC0C0C0));
+    lv_obj_add_flag(f.row, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+static void updateBoard() {
+  BoardView b;
+  if (!netGetBoard(b) || b.version == g_boardVersion) return;
+  g_boardVersion = b.version;
+
+  setText(g_boardSub, b.name[0] ? b.name : "(unnamed board)");
+  for (int i = 0; i < MAX_FLAGS; i++) {
+    FlagRow& f = g_flagRows[i];
+    if (i >= b.n) { lv_obj_add_flag(f.row, LV_OBJ_FLAG_HIDDEN); continue; }
+    lv_obj_remove_flag(f.row, LV_OBJ_FLAG_HIDDEN);
+    char t[32];
+    snprintf(t, sizeof t, "Flag %d", b.flags[i].flag);
+    setText(f.num, t);
+    snprintf(t, sizeof t, "Row %d  Col %d", b.flags[i].row, b.flags[i].col);
+    setText(f.pos, t);
+  }
+}
+
 static void buildDiag(lv_obj_t* summary, lv_obj_t* detail) {
   padTile(summary);
   lv_obj_remove_flag(summary, LV_OBJ_FLAG_SCROLLABLE);
@@ -596,9 +734,70 @@ static void buildDiag(lv_obj_t* summary, lv_obj_t* detail) {
   lv_label_set_long_mode(g_diagInfo, LV_LABEL_LONG_MODE_WRAP);
   lv_obj_set_style_text_line_space(g_diagInfo, 8, 0);
 
+  // Detail: robot message timing (the GM page's Timing panel), average/max in ms per robot.
   lv_obj_t* col = mkDetail(detail);
+  for (int i = -1; i < MAX_TIMING_ROWS; i++) {   // i = -1 is the column heading
+    TimingRowUi& t = g_tmRows[i < 0 ? MAX_TIMING_ROWS : i];
+    t.row = mkBox(col, INNER_W, 38);
+    lv_obj_set_flex_flow(t.row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(t.row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(t.row, 4, 0);
+    if (i < 0) {
+      lv_obj_t* l = mkLabel(t.row, &lv_font_montserrat_16, COL_DIM);
+      lv_obj_set_width(l, 90);
+      lv_label_set_text(l, "Robot");
+    } else {
+      mkChip(t.row, 90, 34, &lv_font_montserrat_16, &t.chip, &t.chipLbl);
+    }
+    static const char* heads[3] = {"Ack", "Poll", "Move"};
+    for (int c = 0; c < 3; c++) {
+      lv_obj_t* l = mkLabel(t.row, &lv_font_montserrat_16, i < 0 ? COL_DIM : COL_TEXT);
+      lv_obj_set_width(l, 78);
+      lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+      lv_label_set_text(l, i < 0 ? heads[c] : "-");
+      if (i >= 0) t.cell[c] = l;
+    }
+    if (i >= 0) lv_obj_add_flag(t.row, LV_OBJ_FLAG_HIDDEN);
+  }
   mkCard(col, &g_diagDetail);
-  lv_label_set_text(g_diagDetail, "Robot message timing and settings arrive in a later version.");
+  lv_label_set_text(g_diagDetail, "Loading timing...");
+}
+
+// Timing table: refreshed when /api/timing changed. Ack and Poll averages over 100 ms are red.
+static void updateTiming() {
+  Timing t;
+  if (!netGetTiming(t) || t.version == g_timingVersion) return;
+  g_timingVersion = t.version;
+
+  for (int i = 0; i < MAX_TIMING_ROWS; i++) {
+    TimingRowUi& u = g_tmRows[i];
+    if (i >= t.n) { lv_obj_add_flag(u.row, LV_OBJ_FLAG_HIDDEN); continue; }
+    lv_obj_remove_flag(u.row, LV_OBJ_FLAG_HIDDEN);
+    const TimingRow& r = t.rows[i];
+    const RobotView* v = findRobot(r.id);
+    char name[24];
+    if (v) snprintf(name, sizeof name, "%s", v->name); else snprintf(name, sizeof name, "Robot %d", r.id);
+    setBg(u.chip, v ? v->color : 0x808080);
+    setText(u.chipLbl, name);
+    lv_obj_set_style_text_color(u.chipLbl, rgb(v ? v->fg : 0xFFFFFF), 0);
+    const TimingStat* stats[3] = {&r.ack, &r.poll, &r.move};
+    for (int c = 0; c < 3; c++) {
+      char s[24];
+      if (stats[c]->count == 0) snprintf(s, sizeof s, "-");
+      else snprintf(s, sizeof s, "%d/%d", stats[c]->avg, stats[c]->max);
+      setText(u.cell[c], s);
+      bool slow = c < 2 && stats[c]->count > 0 && stats[c]->avg > 100;
+      lv_obj_set_style_text_color(u.cell[c], rgb(slow ? 0xFF6060 : 0xFFFFFF), 0);
+    }
+  }
+
+  char b[200];
+  if (t.n == 0) snprintf(b, sizeof b, "No robot messages yet.\nSince %s", t.since);
+  else if (t.gap.count > 0)
+    snprintf(b, sizeof b, "avg/max ms. Server gap %d/%d.\nSince %s", t.gap.avg, t.gap.max, t.since);
+  else
+    snprintf(b, sizeof b, "avg/max ms. Server gap -.\nSince %s", t.since);
+  setText(g_diagDetail, b);
 }
 
 static void buildHeader(lv_obj_t* scr) {
@@ -613,7 +812,7 @@ static void buildHeader(lv_obj_t* scr) {
   lv_label_set_text(g_hdrName, SCREEN_NAMES[0]);
 
   g_hdrState = mkLabel(g_header, &lv_font_montserrat_16, COL_DIM);
-  lv_obj_align(g_hdrState, LV_ALIGN_CENTER, 36, 0);
+  lv_obj_align(g_hdrState, LV_ALIGN_RIGHT_MID, HDR_TP_X, 0);   // turn/phase, right-aligned; moves left when the badge shows
   lv_label_set_text(g_hdrState, "");
 
   g_hdrDot = mkDot(g_header, 14);
@@ -632,6 +831,62 @@ static void buildHeader(lv_obj_t* scr) {
   lv_obj_set_ext_click_area(g_hdrBadge, 10);
   lv_obj_add_event_cb(g_hdrBadge, openMessages, LV_EVENT_CLICKED, nullptr);
   lv_obj_add_flag(g_hdrBadge, LV_OBJ_FLAG_HIDDEN);
+}
+
+// One "caption  [-]  value  [+]" line of the Setup panel.
+static void mkStepper(lv_obj_t* panel, const char* caption, int valueW, lv_event_cb_t cb, lv_obj_t** value) {
+  lv_obj_t* row = mkBox(panel, PANEL_W, 52);
+  lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_t* cap = mkLabel(row, &lv_font_montserrat_18, COL_TEXT);
+  lv_label_set_text(cap, caption);
+  lv_obj_set_width(cap, 100);
+  lv_obj_t* minus = mkButton(row, 52, 48, 0x404040, "-", &lv_font_montserrat_28);
+  lv_obj_add_event_cb(minus, cb, LV_EVENT_CLICKED, (void*)(intptr_t)-1);
+  *value = mkLabel(row, &lv_font_montserrat_22, COL_TEXT);
+  lv_obj_set_width(*value, valueW);
+  lv_obj_set_style_text_align(*value, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_t* plus = mkButton(row, 52, 48, 0x404040, "+", &lv_font_montserrat_28);
+  lv_obj_add_event_cb(plus, cb, LV_EVENT_CLICKED, (void*)(intptr_t)1);
+}
+
+// Setup (state 1): who is picking, which bodies are free, and Fill with Computers. It opens by itself
+// when the game enters state 1 and again from the Game page's Setup button.
+static void buildSetupPanel(lv_obj_t* scr) {
+  g_setupPanel = mkPanel(scr);
+  const int w = PANEL_W;
+
+  lv_obj_t* head = mkBox(g_setupPanel, w, 52);
+  lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  g_setSeat = mkLabel(head, &lv_font_montserrat_24, COL_TEXT);
+  lv_label_set_text(g_setSeat, "Setup");
+  lv_obj_t* close = mkButton(head, 100, 48, 0x404040, "Close", &lv_font_montserrat_20);
+  lv_obj_add_event_cb(close, closeSetup, LV_EVENT_CLICKED, nullptr);
+
+  g_setHint = mkLabel(g_setupPanel, &lv_font_montserrat_16, COL_DIM);
+  lv_obj_set_width(g_setHint, w);
+  lv_label_set_long_mode(g_setHint, LV_LABEL_LONG_MODE_WRAP);
+
+  // Robots still free to pick (view only; players pick on their own devices).
+  lv_obj_t* bodies = mkBox(g_setupPanel, w, 10);
+  lv_obj_set_height(bodies, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(bodies, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_row(bodies, 6, 0);
+  lv_obj_set_style_pad_column(bodies, 6, 0);
+  for (int i = 0; i < MAX_BODIES; i++) {
+    lv_obj_t* chip;
+    mkChip(bodies, 80, 34, &lv_font_montserrat_16, &chip, &g_setBodyLbl[i]);
+    g_setBody[i] = chip;
+    lv_obj_add_flag(chip, LV_OBJ_FLAG_HIDDEN);
+  }
+
+  mkStepper(g_setupPanel, "Computers", 60, onCountStep, &g_setCount);
+  mkStepper(g_setupPanel, "Level", 100, onLevelStep, &g_setLevel);
+
+  lv_obj_t* fill = mkButton(g_setupPanel, w, 72, 0x1E8A3C, "Fill and start (hold)", &lv_font_montserrat_24);
+  lv_obj_add_event_cb(fill, onFill, LV_EVENT_LONG_PRESSED, nullptr);
+  lv_obj_add_event_cb(fill, onHoldHint, LV_EVENT_SHORT_CLICKED, nullptr);
 }
 
 static void buildMessagesPanel(lv_obj_t* scr) {
@@ -696,18 +951,22 @@ void uiBuild() {
   lv_obj_t* summary[SCR_COUNT];
   lv_obj_t* detail[SCR_COUNT];
   for (int i = 0; i < SCR_COUNT; i++) {
-    bool hasDetail = i != SCR_STANDINGS;   // Standings is a single level
-    int dirs = (hasDetail ? LV_DIR_BOTTOM : 0) | (i > 0 ? LV_DIR_LEFT : 0) | (i < SCR_COUNT - 1 ? LV_DIR_RIGHT : 0);
-    summary[i] = lv_tileview_add_tile(g_tv, i, 0, (lv_dir_t)dirs);
-    detail[i]  = hasDetail ? lv_tileview_add_tile(g_tv, i, 1, LV_DIR_TOP) : nullptr;
+    bool hasDetail = i != SCR_STANDINGS && i != SCR_BOARD;   // these two are a single level
+    // Direction flags name the neighbouring tile: RIGHT = the detail beside it, TOP/BOTTOM = the
+    // previous/next screen's row.
+    int dirs = (hasDetail ? LV_DIR_RIGHT : 0) | (i > 0 ? LV_DIR_TOP : 0) | (i < SCR_COUNT - 1 ? LV_DIR_BOTTOM : 0);
+    summary[i] = lv_tileview_add_tile(g_tv, 0, i, (lv_dir_t)dirs);
+    detail[i]  = hasDetail ? lv_tileview_add_tile(g_tv, 1, i, LV_DIR_LEFT) : nullptr;
   }
   buildHome(summary[SCR_HOME], detail[SCR_HOME]);
   buildRobots(summary[SCR_ROBOTS], detail[SCR_ROBOTS]);
   buildGame(summary[SCR_GAME], detail[SCR_GAME]);
   buildStandings(summary[SCR_STANDINGS]);
+  buildBoard(summary[SCR_BOARD]);
   buildDiag(summary[SCR_DIAG], detail[SCR_DIAG]);
   lv_obj_add_event_cb(g_tv, onTileChange, LV_EVENT_VALUE_CHANGED, nullptr);
-  lv_obj_add_event_cb(scr, onScreenGesture, LV_EVENT_GESTURE, nullptr);   // wrap-around from the last screen
+  lv_tileview_set_tile_by_index(g_tv, 0, SCR_HOME, LV_ANIM_OFF);          // start on the default page
+  onTileChange(nullptr);                                                   // header name + which polls to run
 
   // Dims the data and says why when the server cannot be reached. Not clickable, so a swipe or
   // header tap still works through it.
@@ -726,6 +985,7 @@ void uiBuild() {
 
   // Panels go above the overlay: a panel left open while the link drops still shows, but every
   // action refuses ("No connection") while the data is stale.
+  buildSetupPanel(scr);      // before the others, so the message panel and robot sheet open above it
   buildMessagesPanel(scr);
   buildSheet(scr);
 
@@ -757,13 +1017,14 @@ static void updateHomeRow(RobotRow& r, const RobotView* v, int totalFlags) {
   if (r.cached && memcmp(&r.cache, v, sizeof *v) == 0) return;
   r.cache = *v; r.cached = true;
 
-  setBg(r.dot, v->connectColor);
   setBg(r.chip, v->color);
   char name[40];
   snprintf(name, sizeof name, v->computer > 0 ? "%s (CPU)" : "%s", v->name);
   setText(r.chipLbl, name);
   lv_obj_set_style_text_color(r.chipLbl, rgb(v->fg), 0);
-  setText(r.a, v->fec);
+  char flag[16];
+  snprintf(flag, sizeof flag, "F: %d", v->currentFlag);   // F of F/E/C (FlagEnergyCards = CurrentFlag/Energy/CardCount)
+  setText(r.a, flag);
   lv_bar_set_value(r.bar, totalFlags > 0 ? constrain(100 * v->currentFlag / totalFlags, 0, 100) : 0, LV_ANIM_OFF);
   setBg(r.b, v->statusColor);
   setText(r.bLbl, v->status);
@@ -823,7 +1084,13 @@ static void updateGame(const Snapshot& s) {
   bool running = s.gamestate != GAMESTATE_NO_GAME;
   char buf[320];
 
-  setText(g_gmTitle, running ? s.title : "Pick a game and start it");
+  // State and meaning, plus the server's note when it has one ("- waiting for computer players").
+  char tp[40], note[64];
+  splitTitle(s.title, tp, sizeof tp, note, sizeof note);
+  snprintf(buf, sizeof buf, "State %d: %s", s.gamestate, stateName(s.gamestate));
+  setText(g_gmState, buf);
+  snprintf(buf, sizeof buf, "%s%s%s", stateLong(s.gamestate), note[0] ? "\n" : "", note);
+  setText(g_gmDesc, buf);
 
   // Waiting on: only while players are programming.
   char waiting[200] = "";
@@ -837,17 +1104,21 @@ static void updateGame(const Snapshot& s) {
     }
     snprintf(buf, sizeof buf, "%d of %d ready", s.nRobots - waitingCount, s.nRobots);
     setText(g_gmReady, buf);
+    lv_obj_remove_flag(g_gmReady, LV_OBJ_FLAG_HIDDEN);
   } else {
     setText(g_gmReady, "");
+    lv_obj_add_flag(g_gmReady, LV_OBJ_FLAG_HIDDEN);   // an empty label still takes a line
   }
 
   if (running) lv_obj_remove_flag(g_gmRunning, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_gmRunning, LV_OBJ_FLAG_HIDDEN);
   if (running) lv_obj_add_flag(g_gmStopped, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(g_gmStopped, LV_OBJ_FLAG_HIDDEN);
 
-  // The GM page hides Next State while players pick robots (state 1).
+  // The GM page hides Next State while players pick robots (state 1); Setup takes its place.
   bool nextOk = s.gamestate != 1;
+  if (nextOk) lv_obj_add_flag(g_btnSetup, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(g_btnSetup, LV_OBJ_FLAG_HIDDEN);
   if (nextOk) lv_obj_remove_flag(g_btnNext, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_btnNext, LV_OBJ_FLAG_HIDDEN);
   setText(g_gmNote, nextOk ? "" : "Players are choosing robots. Next State is not offered now.");
+  if (nextOk) lv_obj_add_flag(g_gmNote, LV_OBJ_FLAG_HIDDEN); else lv_obj_remove_flag(g_gmNote, LV_OBJ_FLAG_HIDDEN);
 
   // Detail.
   const char* what = stateLong(s.gamestate);
@@ -858,6 +1129,35 @@ static void updateGame(const Snapshot& s) {
   else
     snprintf(buf, sizeof buf, "%s\n\nNot waiting on any player.", what);
   setText(g_gameDetail, buf);
+}
+
+// The Setup panel, from the latest state: refreshed while it is open, and by each stepper tap.
+static void updateSetup() {
+  const Snapshot& s = g_snap;
+  // The count defaults to every open position (as the GM page does) and is kept, clamped, when
+  // players pick and the number of open positions drops.
+  if (g_fillMax != s.openPositions) {
+    g_fillCount = g_fillMax < 0 ? s.openPositions : min(g_fillCount, s.openPositions);
+    g_fillMax = s.openPositions;
+  }
+
+  char b[96];
+  snprintf(b, sizeof b, "Seat %d is picking", s.playerToSelect);
+  setText(g_setSeat, b);
+  snprintf(b, sizeof b, "%d unpicked. Unpicked robots that don't become computers are removed.", s.openPositions);
+  setText(g_setHint, b);
+
+  for (int i = 0; i < MAX_BODIES; i++) {
+    if (i >= s.nBodies) { lv_obj_add_flag(g_setBody[i], LV_OBJ_FLAG_HIDDEN); continue; }
+    lv_obj_remove_flag(g_setBody[i], LV_OBJ_FLAG_HIDDEN);
+    setBg(g_setBody[i], s.bodies[i].color);
+    setText(g_setBodyLbl[i], s.bodies[i].name);
+    lv_obj_set_style_text_color(g_setBodyLbl[i], rgb(s.bodies[i].fg), 0);
+  }
+
+  snprintf(b, sizeof b, "%d", g_fillCount);
+  setText(g_setCount, b);
+  setText(g_setLevel, FILL_LEVELS[g_fillLevel - 1]);
 }
 
 // The robot sheet: refreshed from the latest state while it is open.
@@ -934,7 +1234,23 @@ static void updateDiag(const LinkStats& l, bool stale) {
   setText(g_diagInfo, b);
 }
 
-void uiSetDevice(int pct, bool charging) { g_devPct = pct; g_devCharging = charging; }
+// Called every 5 s with the battery level (-1 = no battery). A low battery warns once per threshold
+// with a longer toast and wakes the screen; it re-arms when the level recovers or the charger is
+// plugged in. The percentage is always on the Diagnostics page.
+void uiSetDevice(int pct, bool charging) {
+  g_devPct = pct;
+  g_devCharging = charging;
+
+  static int armed = 2;            // 2 = both warnings armed, 1 = the 10 % one still to come, 0 = both given
+  if (pct < 0 || charging || pct > 25) { armed = 2; return; }
+  const char* text = nullptr;
+  if (pct <= 10 && armed > 0)      { armed = 0; text = "Battery 10%: plug in now"; }
+  else if (pct <= 20 && armed > 1) { armed = 1; text = "Battery 20%: charge soon"; }
+  if (!text) return;
+  toast(text);
+  g_toastUntil = millis() + 6000;  // longer than an action's toast
+  lv_display_trigger_activity(nullptr);
+}
 
 // The game picker's options, when the list was fetched again.
 static void syncGames() {
@@ -1004,13 +1320,17 @@ void uiTick() {
     bool changed = g_snap.version != lastVersion;
     if (changed) {
       lastVersion = g_snap.version;
-      char st[32];
-      if (g_snap.gamestate == GAMESTATE_NO_GAME) snprintf(st, sizeof st, "%s", stateName(g_snap.gamestate));
-      else snprintf(st, sizeof st, "S%d %s", g_snap.gamestate, stateName(g_snap.gamestate));
-      setText(g_hdrState, st);
+      // Header: the turn and phase while a game runs (the state itself is on the Game page).
+      char tp[40], note[64];
+      splitTitle(g_snap.title, tp, sizeof tp, note, sizeof note);
+      setText(g_hdrState, g_snap.gamestate == GAMESTATE_NO_GAME ? "" : tp);
 
       int attention = 0;
       for (int i = 0; i < g_snap.nRobots; i++) if (g_snap.robots[i].msg[0]) attention++;
+      lv_obj_align(g_hdrState, LV_ALIGN_RIGHT_MID, attention > 0 ? HDR_TP_X_BADGE : HDR_TP_X, 0);
+      static int lastAttention = 0;
+      if (attention > lastAttention) lv_display_trigger_activity(nullptr);   // a new player message: wake the screen
+      lastAttention = attention;
       if (attention > 0) {
         char b[8];
         snprintf(b, sizeof b, "!%d", attention);
@@ -1021,7 +1341,6 @@ void uiTick() {
         if (!lv_obj_has_flag(g_msgPanel, LV_OBJ_FLAG_HIDDEN)) lv_obj_add_flag(g_msgPanel, LV_OBJ_FLAG_HIDDEN);   // nothing left to confirm
       }
 
-      setText(g_title, g_snap.title);
       for (int i = 0; i < MAX_ROBOTS; i++) {
         const RobotView* v = i < g_snap.nRobots ? &g_snap.robots[i] : nullptr;
         updateHomeRow(g_home[i], v, g_snap.totalFlags);
@@ -1030,13 +1349,33 @@ void uiTick() {
       updateDetails(g_snap);
       updateGame(g_snap);
 
-      // A game just stopped: the picker needs a fresh list (the GM may have added one).
-      if (g_snap.gamestate == GAMESTATE_NO_GAME && lastGameState != GAMESTATE_NO_GAME) netRequestGames();
+      // Seats are being claimed: open Setup once on entering state 1; close it when the state moves on.
+      if (g_snap.gamestate == 1 && lastGameState != 1) {
+        lv_obj_remove_flag(g_setupPanel, LV_OBJ_FLAG_HIDDEN);
+        g_fillMax = -1;
+        lv_display_trigger_activity(nullptr);   // wake the screen for it
+      }
+      if (g_snap.gamestate != 1) { lv_obj_add_flag(g_setupPanel, LV_OBJ_FLAG_HIDDEN); g_fillMax = -1; }
+
+      // A game just stopped: show the final standings (not on the first data after boot, when
+      // lastGameState is still 255), wake the screen, and refresh the picker's list (the GM may have
+      // added a game).
+      if (g_snap.gamestate == GAMESTATE_NO_GAME && lastGameState != GAMESTATE_NO_GAME) {
+        if (lastGameState != 255) {
+          lv_tileview_set_tile_by_index(g_tv, 0, SCR_STANDINGS, LV_ANIM_ON);
+          onTileChange(nullptr);   // start the standings fetch now rather than at the end of the scroll
+          lv_display_trigger_activity(nullptr);
+        }
+        netRequestGames();
+      }
       lastGameState = g_snap.gamestate;
     }
+    if (!lv_obj_has_flag(g_setupPanel, LV_OBJ_FLAG_HIDDEN)) updateSetup();
     if (!lv_obj_has_flag(g_msgPanel, LV_OBJ_FLAG_HIDDEN)) updateMessages(g_snap);
     if (g_sheetRobot) updateSheet();   // also each refresh: a Sit Out tap is shown until the server catches up
   }
   if (g_screen == SCR_STANDINGS) updateStandings();   // cheap: only redraws when the data changed
+  if (g_screen == SCR_BOARD) updateBoard();
+  if (g_diagDetailOpen) updateTiming();
   updateDiag(link, stale);   // age and memory tick every refresh, so it never goes stale on screen
 }

@@ -134,9 +134,23 @@ void setup() {
   Serial.println("Setup done");
 }
 
+// The unit runs from its battery, so the screen dims after a minute without a touch (never fully off:
+// a game may be running) and comes back on a touch or when the UI calls lv_display_trigger_activity()
+// for something that needs attention (a new player message, seat claiming starting).
+static const uint8_t  BRIGHT_ACTIVE = 160, BRIGHT_DIM = 25;
+static const uint32_t DIM_AFTER_MS = 60000;
+
 void loop() {
   lv_timer_handler();
   uiTick();
+
+  static uint8_t brightness = BRIGHT_ACTIVE;
+  uint8_t want = lv_display_get_inactive_time(nullptr) > DIM_AFTER_MS ? BRIGHT_DIM : BRIGHT_ACTIVE;
+  if (want != brightness) {
+    brightness = want;
+    gfx->setBrightness(brightness);
+    Serial.printf("[power] brightness %u\n", (unsigned)brightness);
+  }
 
   // The PMIC shares the touch controller's I2C bus, so it is read here, on the UI task, and
   // only every 5 s.

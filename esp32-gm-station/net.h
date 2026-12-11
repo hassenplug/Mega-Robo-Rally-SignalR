@@ -13,6 +13,12 @@ void netWantRobotInfo(bool on);           // poll /api/robot/info (2 s) only whi
 void netWantStandings(bool on);           // poll /api/results (3 s) only while the Standings screen shows
 bool netGetStandings(Standings& out);     // copy of the latest standings; false until the first good poll
 
+void netWantBoard(bool on);               // fetch /api/board/current once each time the Board screen opens
+bool netGetBoard(BoardView& out);         // copy of the latest board; false until the first good poll
+
+void netWantTiming(bool on);              // poll /api/timing (5 s) only while the Diagnostics detail shows
+bool netGetTiming(Timing& out);           // copy of the latest timing; false until the first good poll
+
 // ---- actions -----------------------------------------------------------------------------------
 // Every GM action is a plain GET on the game server (the same calls the GM page makes). They run on
 // their own task, so a slow one (connecting a robot can take seconds) never stalls polling.
