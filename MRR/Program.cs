@@ -224,12 +224,20 @@ app.MapGet("/api/alldata", (DataService dataService, IHubContext<DataHub> hubCon
 });
 
 // GM's "start a game" picker (index.html, GM mode + GameState==25 i.e. not running):
-// { games: [{GameDataID, Description}, ...] }. Phone-reachable on purpose, unlike
-// /api/admin/tables/GameData -- this only ever reads GameDataID/Description, never arbitrary SQL.
+// { games: [{GameDataID, Description}, ...], current: <GameDataID> }. Phone-reachable on purpose,
+// unlike /api/admin/tables/GameData -- this only ever reads GameDataID/Description, never arbitrary
+// SQL. `current` is the game the server has loaded (CurrentGameData.GameDataID, set by LoadGameData
+// when a game is started): the GM station's picker starts on it. It was added after the first
+// version; the GM page ignores it. 0 when none is recorded.
 app.MapGet("/api/gamedata", (DataService dataService) =>
-    Results.Content(dataService.GetQueryResultsJson(
-        "SELECT GameDataID, Description FROM GameData ORDER BY GameDataID;", "games"),
-        "application/json"));
+{
+    string json = dataService.GetQueryResultsJson(
+        "SELECT GameDataID, Description FROM GameData ORDER BY GameDataID;", "games").TrimEnd();
+    int current = dataService.GetIntFromDB("SELECT IFNULL(MAX(iValue), 0) FROM CurrentGameData WHERE sKey='GameDataID'");
+    // The payload is always {"games":[...]}: add the second property before the closing brace.
+    if (json.EndsWith("}")) json = json[..^1] + ",\"current\":" + current + "}";
+    return Results.Content(json, "application/json");
+});
 
 // Robot message / command timing for the GM page's Timing panel (MRR.Devices.CommandTiming).
 app.MapGet("/api/timing", () => Results.Ok(MRR.Devices.CommandTiming.Snapshot()));

@@ -39,6 +39,7 @@ struct GameEntry { int id = 0; char desc[40] = {}; };
 struct GameList {
   int       n = 0;
   uint32_t  version = 0;                  // bumps when the list was fetched again
+  int       current = 0;                  // GameDataID the server has loaded; 0 = unknown (older server)
   GameEntry g[MAX_GAMES];
 };
 void netRequestGames();                   // fetch /api/gamedata (again) in the background

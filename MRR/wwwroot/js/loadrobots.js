@@ -375,7 +375,8 @@ function makeConnectHandler(robotId, isConnected) {
 // ── GM: start a game ─────────────────────────────────────────────────────────
 // #gmtable (shown/hidden by showall() below, only in GM mode while no game is running) lets
 // GM pick a GameData row by its Description and start it. The list rarely changes mid-session,
-// so it's fetched once and cached rather than refetched on every broadcast.
+// so it's fetched once and cached rather than refetched on every broadcast. The picker starts on
+// the game the server has loaded (`current` in the /api/gamedata reply), as the GM station's does.
 var gameDataOptions = null; // [{GameDataID, Description}, ...] once loaded
 
 function loadGameDataOptions() {
@@ -386,6 +387,9 @@ function loadGameDataOptions() {
             document.getElementById('gameDataSelect').innerHTML = gameDataOptions
                 .map(g => "<option value='" + g.GameDataID + "'>" + g.Description + "</option>")
                 .join('');
+            // Start on the game the server has loaded (absent/0 from an older server: keep the first).
+            if (data.current && gameDataOptions.some(g => g.GameDataID === data.current))
+                document.getElementById('gameDataSelect').value = String(data.current);
         })
         .catch(err => console.error(err.toString()));
 }

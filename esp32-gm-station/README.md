@@ -4,9 +4,11 @@ A handheld GM display: joins the game WiFi, polls the game server, and shows the
 information as swipeable screens. Design and decisions: [../documents/GM_STATION_DESIGN.md](../documents/GM_STATION_DESIGN.md).
 
 **Status (2026-12-11): M2 plus the Setup panel (part of M3). It compiles and runs on the board (the
-pages show live data); its actions, and Setup, have not been tried against a real server yet.** Screens, in swipe order (no wrap-around;
-the board starts on Home, the second): Standings (ranking by flags, from `/api/results`),
-Home, Robots, Game, Board (flag positions, from `/api/board/current`), Diagnostics, plus the Setup panel (state 1: seat claiming and Fill with Computers), the
+pages show live data); its actions, and Setup, have not been tried against a real server yet.** Screens (drag up/down, no wrap-around; it starts on Home): Standings (ranking by flags, from
+`/api/results`), Home, Messages (only while a player message waits; the header badge leads to it), Game, Board (flag positions, from `/api/board/current`), Diagnostics. Swipe
+left/right for more tiles: Home has Connections to its right-swipe side and Robots, Robot details
+to the left-swipe side; Game has Game controls, Connect (all robots), and Seat picking (state 1 only:
+seat claiming and Fill with Computers; Standings is not offered then); Diagnostics has Timing. Also the
 Player messages panel and the robot sheet. Not built yet: a detailed Results page (Standings covers
 the ranking), robot alerts, Diagnostics settings (the robot message timing table is built: swipe left
 on Diagnostics) (design doc §11, rest of M3
@@ -24,7 +26,7 @@ done" / "failed"). While the data is stale (link dot red), actions are refused w
 |---|---|---|---|
 | Game | **Next State** | tap, then tap again within 2.5 s (hidden in state 1) | `/api/state/nextstate` |
 | Game | **End Game** | hold 0.8 s | `/api/state/endgame` |
-| Game (no game running) | game list + **Start** | pick, then hold 0.8 s | `/api/state/startgame/{id}`; list from `/api/gamedata` |
+| Game (no game running) | game list + **Start** | pick, then hold 0.8 s | `/api/state/startgame/{id}`; list from `/api/gamedata`; the picker starts on the server's current game (`current` field, needs the server redeployed; until then it shows the first game), unless you pick another |
 | Robots | **Connect all** / **Disconnect all** | tap / hold | `/api/robot/connect/all`, `/disconnect/all` |
 | Robots, tap a robot | **Connect / Disconnect** | tap | `/api/robot/connect/{id}`, `/disconnect/{id}` |
 | robot sheet | **Sit Out** (game running only) | tap | `/api/player/7/{id}/0/0` |

@@ -87,12 +87,13 @@ static const JsonDocument& stateFilter() {
     filter["titlemsg"] = true;
     filter["gamestate"] = true;
     filter["totalflags"] = true;
+    filter["saverobotid"] = true;
     JsonObject r = filter["robots"][0].to<JsonObject>();
     for (const char* k : {"RobotID", "RobotName", "RobotColor", "RobotColorFG", "CurrentFlag",
                           "FlagEnergyCards", "StatusToShow", "StatusColor", "StatusID",
                           "ConnectStatusID", "ConnectStatusColor", "ConnectStatusDesc", "Hostname",
                           "PlayerMsg", "OperatorName", "PlayerSeat", "Priority", "Energy",
-                          "CardCount", "Computer", "ShutDown"})
+                          "CardCount", "Computer", "ShutDown", "PositionValid", "Dir"})
       r[k] = true;
     // Seat claiming (state 1): who picks, the open start positions (only their number is used), free bodies.
     JsonObject g = filter["GameConfig"].to<JsonObject>();
@@ -116,6 +117,7 @@ static bool parseState(const String& body, Snapshot& out) {
   copyStr(out.title, sizeof out.title, doc["titlemsg"] | "");
   out.gamestate  = doc["gamestate"]  | GAMESTATE_NO_GAME;
   out.totalFlags = doc["totalflags"] | 0;
+  out.saveRobotId = doc["saverobotid"] | 0;   // from the LastPlayerSave setting; absent/0 when off
 
   for (JsonObject r : doc["robots"].as<JsonArray>()) {
     if (out.nRobots >= MAX_ROBOTS) break;
@@ -142,6 +144,8 @@ static bool parseState(const String& body, Snapshot& out) {
     v.cards = r["CardCount"] | 0;
     v.computer = r["Computer"] | 0;
     v.shutDown = r["ShutDown"] | 0;
+    v.positionValid = r["PositionValid"] | 0;
+    v.facing = r["Dir"] | 0;
   }
 
   JsonObjectConst cfg = doc["GameConfig"];   // null outside state 1
@@ -332,7 +336,7 @@ static void pollTiming() {
 
 // ---- /api/gamedata -----------------------------------------------------------------------------
 
-// {"games":[{"GameDataID":1,"Description":"..."}, ...]}
+// {"games":[{"GameDataID":1,"Description":"..."}, ...],"current":1}
 static bool pollGames() {
   String body;
   uint32_t rtt = 0;
@@ -341,6 +345,7 @@ static bool pollGames() {
   if (deserializeJson(doc, body)) return false;
 
   GameList list;
+  list.current = doc["current"] | 0;   // absent on a server from before this field was added
   for (JsonObject g : doc["games"].as<JsonArray>()) {
     if (list.n >= MAX_GAMES) break;
     list.g[list.n].id = g["GameDataID"] | 0;

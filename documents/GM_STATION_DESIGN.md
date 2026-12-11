@@ -85,7 +85,7 @@ Everything below already exists. **No server change is required for v1.**
 | Results | `GET /api/results` | once when the game stops, again on entering the screen |
 | Flags | `GET /api/board/current` | when the Board screen opens |
 | Robot-message timing | `GET /api/timing`, `POST /api/timing/reset` | every 2 s, only while Diagnostics detail is showing |
-| Game list (to start one) | `GET /api/gamedata` | when the Game screen opens with no game running |
+| Game list (to start one) | `GET /api/gamedata` | when the Game screen opens with no game running. Reply is `{games:[…], current:<GameDataID>}`; `current` (added 2026-12-11, the one server change for the GM station) is the game the server has loaded, and both this picker and the GM page's start with it selected. A device/page talking to an older server simply keeps the first entry |
 | Seat facing | `GET /api/seatorientation` | not used (dropped, §4) |
 
 **Why poll, not SignalR:** the same reason as the player station. The SignalR wire protocol has no
@@ -220,7 +220,25 @@ summary.
 | Drag up / down inside a detail | Scrolls the detail text (a detail tile only allows going back, so it never changes screen) |
 | Tap the header | Go to **Home**. This is the only way Home is reached by touch (decided 2026-12-10) |
 
-Carousel order: **Standings · Home · Robots · Game · Board · Diagnostics** (changed 2026-12-11;
+**Tile layout (restructured 2026-12-11, supersedes the page list below where they differ).** Rows
+(drag up/down): **Standings · Home · [Messages] · Game · Board · Diagnostics**. **Messages** (added
+2026-12-11, replaces the old Player messages panel) is between Home and Game and exists only while a
+player message waits: one button per message ("Name: text"), tap to confirm; the header badge (`!n`)
+leads to it; when the last one is confirmed the device returns to Home. The rows after it move up when
+it is absent (`layoutRows()`), so it is not in the swipe order then. Columns (swipe left/right), every
+row's main tile being column 1:
+- **Home** row: Connections (swipe right from Home: connection light, CPU box, name on the right; tap
+  a row for the robot sheet) · **Home** · Robots (name, location, battery; no light) · Robot details
+  (seat, priority, energy, cards, operator, message, connection, host name; one block per robot).
+- **Game** row: **Game** (text only: state and description, turn/phase, "n of m ready" and who is
+  waited on) · Game controls (Seat picking button / Next State / End Game, or the game picker and
+  Start) · Connect (Connect all, Disconnect all) · Seat picking (only offered in state 1).
+- **Diagnostics** row: Diagnostics · Timing. Standings and Board have nothing to their right.
+- The robot name is the same 170 x 68, 28 pt chip on Home, Connections, Robots and Standings; "CPU" is
+  never part of it. A blue "CPU" box (grey and empty for humans) sits before the name on Connections
+  and Standings. During state 1 Standings is not offered. Header names follow the tile (`tileName()`).
+
+Carousel order (earlier wording): **Standings · Home · Robots · Game · Board · Diagnostics** (changed 2026-12-11;
 **Board** is a permanent page, one level: board name and a "Flag N, Row r Col c" line per flag, from
 `GET /api/board/current` once each time the page opens (no refresh while it stays open; retried every
 3 s only if that fetch fails), read-only, no Randomize). The board starts on **Home** (the second page) and a header tap returns to it; there is
@@ -281,10 +299,13 @@ sets the active tile to Home. No custom gesture handler is needed.
 - **Detail:** `ConnectStatusDesc`, hostname per robot.
 
 ### Setup (state 1 only)
-- **Built 2026-12-11 as a panel, not a carousel page** (it covers the body like the messages panel;
-  LVGL's tileview cannot hide a page without private internals). It opens by itself on entering state
-  1, closes when the state moves on, and the Game page shows a **Setup** button in place of Next State
-  during state 1 to reopen it. It shows "Seat N is picking", the unpicked count, the free bodies as
+- **Built 2026-12-11 first as a panel, changed the same day to the Game screen's detail tile**
+  ("Seat picking", swipe left from Game). In state 1 that tile shows the setup content instead of the
+  state's description; in other states it shows the description / who is being waited on. The device
+  scrolls to it by itself on entering state 1, and the Game page's **Setup** button (shown in place of
+  Next State during state 1) opens it too. **Standings is not offered during state 1**: Home stops
+  letting you swipe up to it (the tile's direction flags are changed through LVGL's private tile struct,
+  `lv_tileview_private.h`, only when the state flips). It shows "Seat N is picking", the unpicked count, the free bodies as
   chips, a Computers stepper (0 to the open positions, default all), a Level stepper (Beginner to
   Expert, default Normal) and **Fill and start (hold)**. Refuses when every robot is picked or nobody
   would be playing, as the GM page does. Not yet tried against a game in state 1.

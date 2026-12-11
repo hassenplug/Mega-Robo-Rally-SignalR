@@ -29,6 +29,8 @@ struct RobotView {
   char     msg[96] = {};                          // PlayerMsg ("" = none)
   char     operatorName[24] = {};
   int      seat = 0, priority = 0, energy = 0, cards = 0, computer = 0, shutDown = 0;
+  int      positionValid = 0;   // facing: 0 = not chosen, 1 = chosen (can still be cleared), 2 = locked
+  int      facing = 0;          // the facing itself, 1 up / 2 right / 3 down / 4 left
   // From /api/robot/info; only filled while the Robots screen is showing.
   bool     hasInfo = false;
   int      battery = 0, row = 0, col = 0, dir = 0;  // dir: 1 Up, 2 Right, 3 Down, 4 Left
@@ -48,6 +50,7 @@ struct Snapshot {
   char     title[96] = {};          // titlemsg, e.g. "Turn 12 Phase 3"
   int      gamestate = GAMESTATE_NO_GAME;
   int      totalFlags = 0;
+  int      saveRobotId = 0;         // RobotID whose phone shows the last player's Save button; 0 = none
   int      nRobots = 0;
   RobotView robots[MAX_ROBOTS];
   // Seat claiming (gamestate 1 only; zero otherwise): GameConfig in the payload.
