@@ -113,6 +113,14 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
   - **AIM-12598D18** (named Twitch): from ~19:20 the IMU saw it turn ~+1° clockwise on every straight move (last night +0.05°), and the camera read it ending phases 4-8° clockwise (yaw -4 to -8; camera yaw is positive when the robot points counterclockwise). Its board direction in the IMU frame also jumped by tens of degrees several times. The robot pulls when it drives: check its wheels for hair/debris and its battery. Only 25 of its frames were trusted, so most phases weren't corrected.
   - **AIM-1AA57518** (Trundlebot): camera read it 2-7° counterclockwise for much of the game.
   - The rest drift 0.3-0.6°/min in the IMU frame, which is normal and reset each phase.
+
+**Games 2026-12-09 20:52 (8 turns) and 2026-12-11 (22 turns, board with many conveyors).** Review script now kept in the repo: `tools/movement_review/game_review.py` (`python3 game_review.py "label=FROM..TO" ...`).
+- 12-09 second game: much like the first (trusted 41%, sideways median 3.9 mm, IMU heading at moves median 0.74°/p90 2.0°). AIM-12598D18 behaved (camera yaw -1.0°, IMU +0.06°/move).
+- 12-11: only 19% of frames trusted (38-50% before): "camera height" rejections 48% (28-33% before). The frames looked at were robots on conveyor belts: the seam along a dark belt doesn't show, and the belt edge or its dot row is taken instead; the rejection is right. Trusted readings are also worse on belts and pits: sideways over 20 mm 8.9% (2.4%), and 3 of 36 forward nudge checks "moved" 22-26 mm for 5-10 asked (Spinbot T04 P1 on a belt facing the rail: before 113.8, after 88.5 read different lines). Sideways nudges were fine (1.02x, 0.6 mm left).
+- AIM-12598D18 (Smashbot) pulled clockwise again: camera yaw median -3.9°, IMU +0.29°/move, 4 of the 11 sideways readings over 20 mm.
+- Turns: end error |p90| 1.3-1.5° for 90° turns, 2.3° for 180°; IMU heading at moves median 0.77°, p90 2.8°.
+- Suggested next: only correct from the camera when the board says the squares involved are plain (no belt, pit or other printed tile) — the robot's own square for sideways, the square ahead for forward.
+- **Plan written 2026-12-11: [BOARD_AWARE_ALIGNMENT_DESIGN.md](BOARD_AWARE_ALIGNMENT_DESIGN.md)** — predict the view of the square ahead from the board and fit to it; the gate above is its step 2.
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
 
 **Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.
