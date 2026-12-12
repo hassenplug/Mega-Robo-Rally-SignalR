@@ -175,6 +175,15 @@
         .cell.numbering-pending img { opacity: 0.45; }
         #numberingTools { display: inline-flex; align-items: center; gap: 4px; }
         #numberingMsg { font-size: 13px; color: #ff0; }
+        /* "Extend belt" mode: the belt's current end. */
+        .cell.belt-end {
+            outline: 3px solid #0f8;
+            outline-offset: -3px;
+            z-index: 4;
+        }
+        #beltTools { display: inline-flex; align-items: center; gap: 4px; }
+        #btnBelt.on { background: #0a7; border-color: #0c9; }
+        #beltMsg { font-size: 13px; color: #0f8; }
         .cell.selected {
             outline: 2px solid #0ff;
             outline-offset: -2px;
@@ -346,6 +355,15 @@
         </select>
         <button class="btn" id="btnNumber" onclick="toggleNumbering()">Number in order</button>
         <span id="numberingMsg"></span>
+    </span>
+    <span id="beltTools" title="Click a square to start a belt (or click an existing belt to continue it), then click the next square: the belt is extended to it, turns and merges are chosen automatically.">
+        <select id="beltKind">
+            <option value="regular">Regular belt</option>
+            <option value="express">Express belt</option>
+        </select>
+        <button class="btn" id="btnBelt" onclick="toggleBeltMode()">Extend belt</button>
+        <button class="btn" id="btnEndBelt" onclick="endBelt()" style="display:none">End belt</button>
+        <span id="beltMsg"></span>
     </span>
 </div>
 
@@ -666,6 +684,7 @@ async function loadBoard(boardId) {
         renderGameDataDetails();  // re-enable Apply Board button if a GameData row is selected
         showStatus('Loaded', 'saved');
         numbering = null;
+        stopBeltMode(false);
         document.getElementById('numberingMsg').textContent =
             [...reviewCells.values()].some(r => r.includes('number or letter'))
                 ? 'Flags, starts and reboot tokens read from a photo may have the wrong number: choose one and press "Number in order".'
@@ -770,6 +789,7 @@ function fillCell(div, x, y) {
     div.title = reviewReason !== undefined ? `(${x}, ${y}) ${reviewReason}` : `(${x}, ${y})`;
     const waitingForNumber = numbering !== null && numbering.pending.has(`${x},${y}`);
     div.classList.toggle('numbering-pending', waitingForNumber);
+    div.classList.toggle('belt-end', belt !== null && belt.end !== null && belt.end.x === x && belt.end.y === y);
 
     const img = document.createElement('img');
     img.src = imageSrcForType(cell.squareType, cell.actions);
@@ -806,6 +826,7 @@ function onCellDown(e, x, y) {
     if (e.button !== 0) return;
     e.preventDefault();
     if (numbering) { numberingClick(x, y); return; }
+    if (belt) { beltClick(x, y); return; }
     isDragging = true;
     didDragMove = false;
     justPlaced = false;
@@ -831,7 +852,7 @@ function onCellEnter(x, y) {
 function onCellUp(e, x, y) {
     if (e.button !== 0) return;
     isDragging = false;
-    if (numbering) return;
+    if (numbering || belt) return;
 
     if (activeTypeId === null && !didDragMove) {
         selectCell(x, y);
@@ -849,6 +870,7 @@ function onCellUp(e, x, y) {
 }
 
 function selectPaletteType(typeId, defaultRotation) {
+    if (belt) stopBeltMode();
     if (activeTypeId === typeId) {
         // Deselect
         activeTypeId = null;
@@ -887,6 +909,13 @@ document.addEventListener('keydown', e => {
         if (e.key === 'Escape') { stopNumbering(); return; }
         const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
         if (e.key === 'Backspace' && !typing) { e.preventDefault(); undoNumbering(); return; }
+    }
+    if (belt) {
+        const typing = e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+        if (e.key === 'Escape') { if (belt.end) endBelt(); else stopBeltMode(); return; }
+        if (!typing && (e.key === 'Backspace' || (e.ctrlKey && e.key.toLowerCase() === 'z'))) {
+            e.preventDefault(); undoBelt(); return;
+        }
     }
     if (e.key === 'Escape') {
         activeTypeId = null;
@@ -991,6 +1020,7 @@ function numberingPrompt() {
 
 function toggleNumbering() {
     if (numbering) { stopNumbering(); return; }
+    if (belt) stopBeltMode();
     const kind = document.getElementById('numberKind').value;
     const tiles = tilesOfKind(kind);
     const k = NUMBER_KINDS[kind];
@@ -1059,6 +1089,266 @@ function undoNumbering() {
     numbering.next--;
     refreshCell(x, y);
     document.getElementById('numberingMsg').textContent = numberingPrompt();
+}
+
+// ── Extend belt ────────────────────────────────────────────────────────────
+// A belt tile's Rotation is the direction it moves a robot ("out"). Its type follows from which
+// neighbouring belts feed into it, relative to that direction:
+//   nothing, or behind only  -> straight          left only  -> turn CCW   right only -> turn CW
+//   behind + left            -> merge left        behind + right -> merge right
+//   left + right             -> merge both sides  all three  -> merge all
+// Regular belts are types 10-16 and express belts 20-26, in that same order (base + 0..6).
+// Because the type is derived from the neighbours, extending a belt, bending it, or running it into
+// another belt are all the same operation: point the end at the clicked square, then re-derive the
+// type of every tile whose feeders changed.
+// belt is null when the mode is off, else { end: {x,y}|null, history: [{cells: Map, end}] }.
+let belt = null;
+const BELT_BASE = { regular: 10, express: 20 };
+const DELTA = { 1: [0, -1], 2: [1, 0], 3: [0, 1], 4: [-1, 0] };   // Up, Right, Down, Left (y grows downward)
+const dirRight = d => d % 4 + 1;
+const dirLeft  = d => (d + 2) % 4 + 1;
+const dirBack  = d => (d + 1) % 4 + 1;
+const BELT_ACTIONS = [SA.Move, SA.Rotate, SA.OptionalRotate];
+
+function beltKindOfType(t) { return t >= 10 && t <= 16 ? 'regular' : t >= 20 && t <= 26 ? 'express' : null; }
+// Water belts (56-58) feed their neighbours like any belt but are never retyped here.
+function feedsAsBelt(t) { return beltKindOfType(t) !== null || (t >= 56 && t <= 58); }
+function cellAt(x, y) { return (grid[y] && grid[y][x]) || null; }
+function setBeltMsg(text) { document.getElementById('beltMsg').textContent = text; }
+function beltPrompt() {
+    return 'Click the next square - Backspace undoes, Esc ends this belt (twice leaves the mode)';
+}
+
+// Every cell changed by the click in progress is saved here first, for undo and for rollback.
+let beltRecord = null;
+function beltTouch(x, y) {
+    const key = `${x},${y}`;
+    if (!beltRecord.has(key)) beltRecord.set(key, JSON.parse(JSON.stringify(grid[y][x])));
+}
+
+function beltInputs(x, y, out) {
+    const found = { behind: false, left: false, right: false };
+    for (const [side, dir] of [['behind', dirBack(out)], ['left', dirLeft(out)], ['right', dirRight(out)]]) {
+        const n = cellAt(x + DELTA[dir][0], y + DELTA[dir][1]);
+        // The neighbour in direction `dir` feeds us when it points back the way it came.
+        if (n && feedsAsBelt(n.squareType) && n.rotation === dirBack(dir)) found[side] = true;
+    }
+    return found;
+}
+
+function beltTypeFor(kind, inp) {
+    let offset = 0;
+    if (inp.left && inp.right) offset = inp.behind ? 6 : 5;
+    else if (inp.left)         offset = inp.behind ? 3 : 2;
+    else if (inp.right)        offset = inp.behind ? 4 : 1;
+    return BELT_BASE[kind] + offset;
+}
+
+// Make (x,y) the belt tile its feeders call for, keeping its rotation and kind (or `kind` if it is new).
+function beltRefresh(x, y, kind) {
+    const cell = cellAt(x, y);
+    if (!cell) return;
+    kind = beltKindOfType(cell.squareType) || kind;
+    if (!kind) return;   // not a belt we edit (water belts, walls, ...)
+    const type = beltTypeFor(kind, beltInputs(x, y, cell.rotation));
+    const tpl = squareTypes.find(t => t.typeId === type);
+    if (!tpl) throw new Error(`Square type ${type} is not in the palette (install/add_merge_belt_types.sql adds the merge belts).`);
+    beltTouch(x, y);
+    const keep = cell.actions.filter(a => !BELT_ACTIONS.includes(a.squareAction));   // walls etc. stay
+    const own = tpl.actions.map(a => ({
+        ...a,
+        parameter: (a.squareAction === SA.Move || a.squareAction === SA.OptionalRotate) ? cell.rotation : a.parameter
+    }));
+    cell.squareType = type;
+    cell.actions = own.concat(keep);
+}
+
+// Point the belt tile at (x,y) in direction `rot` and refresh everything that feeds or is fed by it.
+function beltPoint(x, y, rot, kind) {
+    const cell = grid[y][x];
+    const oldOut = cell.rotation;
+    beltTouch(x, y);
+    cell.rotation = rot;
+    beltRefresh(x, y, kind);
+    for (const d of [oldOut, rot]) {
+        if (DELTA[d]) beltRefresh(x + DELTA[d][0], y + DELTA[d][1]);   // old and new target
+    }
+}
+
+// The squares from `from` to `to`, not counting `from`: a straight run, or an L when they are not in line.
+function beltPath(from, to) {
+    const dx = to.x - from.x, dy = to.y - from.y;
+    const sx = Math.sign(dx), sy = Math.sign(dy);
+    const path = [];
+    let x = from.x, y = from.y;
+    const horizontal = () => { while (x !== to.x) { x += sx; path.push({ x, y }); } };
+    const vertical   = () => { while (y !== to.y) { y += sy; path.push({ x, y }); } };
+    if (dx === 0 || dy === 0) { horizontal(); vertical(); return path; }
+    // Not in line: carry on the way the belt is heading if the target lies ahead on that axis,
+    // otherwise turn first.
+    const [hx, hy] = DELTA[grid[from.y][from.x].rotation] || DELTA[1];
+    const ahead = hx !== 0 ? dx * hx > 0 : dy * hy > 0;
+    if ((hx !== 0) === ahead) { horizontal(); vertical(); } else { vertical(); horizontal(); }
+    return path;
+}
+
+function dirBetween(a, b) {
+    for (const d of [1, 2, 3, 4]) if (a.x + DELTA[d][0] === b.x && a.y + DELTA[d][1] === b.y) return d;
+    return 0;
+}
+
+function renderBeltKeys(keys) {
+    for (const key of keys) { const [x, y] = key.split(',').map(Number); renderCell(x, y); }
+}
+
+// Runs one click's worth of changes; on any error puts every touched cell back and reports why.
+// Returns the history entry on success, null on failure.
+function beltTransaction(change) {
+    const before = belt.end ? { ...belt.end } : null;
+    beltRecord = new Map();
+    const record = beltRecord;
+    try {
+        change();
+    } catch (err) {
+        for (const [key, old] of record) { const [x, y] = key.split(',').map(Number); grid[y][x] = old; }
+        renderBeltKeys(record.keys());
+        beltRecord = null;
+        setBeltMsg(err.message + ' ' + (belt.end ? beltPrompt() : ''));
+        return null;
+    }
+    beltRecord = null;
+    renderBeltKeys(record.keys());
+    if (record.size > 0) setDirty();
+    const entry = { cells: record, end: before };
+    belt.history.push(entry);
+    return entry;
+}
+
+function setBeltEnd(end) {
+    const old = belt.end;
+    belt.end = end;
+    if (old) refreshCell(old.x, old.y);
+    if (end) refreshCell(end.x, end.y);
+    document.getElementById('btnEndBelt').style.display = end ? '' : 'none';
+}
+
+function beltClick(x, y) {
+    const cell = grid[y][x];
+    if (belt.end) {   // the end may have been deleted or cut off by a size change
+        const ec = cellAt(belt.end.x, belt.end.y);
+        if (!ec || beltKindOfType(ec.squareType) === null) setBeltEnd(null);
+    }
+
+    // No belt in progress: start one on a blank square, or pick up an existing belt as the end.
+    if (!belt.end) {
+        const existing = beltKindOfType(cell.squareType);
+        if (existing) {
+            document.getElementById('beltKind').value = existing;
+            setBeltEnd({ x, y });
+            setBeltMsg(`Continuing the belt at (${x}, ${y}). ` + beltPrompt());
+        } else if (cell.squareType === 0) {
+            const kind = document.getElementById('beltKind').value;
+            const done = beltTransaction(() => {
+                beltTouch(x, y);
+                cell.rotation = 1;
+                cell.squareType = BELT_BASE[kind];
+                beltRefresh(x, y, kind);
+                beltRefresh(x + DELTA[1][0], y + DELTA[1][1]);
+            });
+            if (done) { setBeltEnd({ x, y }); setBeltMsg(`Started a ${kind} belt at (${x}, ${y}). ` + beltPrompt()); }
+        } else {
+            setBeltMsg(`(${x}, ${y}) is not empty or a belt.`);
+        }
+        return;
+    }
+
+    const end = belt.end;
+    if (x === end.x && y === end.y) { setBeltMsg('That is already the end of the belt. ' + beltPrompt()); return; }
+
+    const kind = document.getElementById('beltKind').value;
+    let last = null, merged = false;
+    const entry = beltTransaction(() => {
+        let from = { ...end };
+        for (const p of beltPath(end, { x, y })) {
+            const dir = dirBetween(from, p);
+            const target = grid[p.y][p.x];
+            const isBelt = beltKindOfType(target.squareType) !== null;
+            if (isBelt && target.rotation === dirBack(dir))
+                throw new Error(`(${p.x}, ${p.y}) is a belt flowing into this one - cannot go back over it.`);
+            if (!isBelt && target.squareType !== 0)
+                throw new Error(`(${p.x}, ${p.y}) is not empty, so the belt cannot go through it.`);
+
+            beltPoint(from.x, from.y, dir, kind);   // the tile we leave now points at p (a turn if that bends it)
+            if (isBelt) { merged = true; last = p; break; }   // ran into a belt: merge there and stop
+            beltTouch(p.x, p.y);
+            target.rotation = dir;
+            target.squareType = BELT_BASE[kind];
+            beltRefresh(p.x, p.y, kind);
+            beltRefresh(p.x + DELTA[dir][0], p.y + DELTA[dir][1]);   // a belt right ahead now merges with this one
+            last = p;
+            from = p;
+        }
+    });
+    if (!entry) return;
+    if (merged) {
+        setBeltEnd(null);
+        setBeltMsg(`Merged into the belt at (${last.x}, ${last.y}). Click to start or continue a belt.`);
+    } else {
+        setBeltEnd(last);
+        setBeltMsg(`Extended to (${last.x}, ${last.y}). ` + beltPrompt());
+    }
+}
+
+function undoBelt() {
+    if (!belt || belt.history.length === 0) { setBeltMsg('Nothing to undo.'); return; }
+    const { cells, end } = belt.history.pop();
+    for (const [key, old] of cells) {
+        const [x, y] = key.split(',').map(Number);
+        if (cellAt(x, y)) grid[y][x] = old;
+    }
+    renderBeltKeys(cells.keys());
+    setBeltEnd(end && cellAt(end.x, end.y) ? end : null);
+    setDirty();
+    setBeltMsg('Undone. ' + (belt.end ? beltPrompt() : 'Click to start or continue a belt.'));
+}
+
+function endBelt() {
+    if (!belt || !belt.end) return;
+    setBeltEnd(null);
+    setBeltMsg('Belt ended. Click a blank square to start another, or a belt to continue it.');
+}
+
+function toggleBeltMode() {
+    if (belt) { stopBeltMode(); return; }
+    if (numbering) stopNumbering();
+    // Leave whatever was being placed or selected.
+    activeTypeId = null;
+    paletteCell = null;
+    document.querySelectorAll('.palette-item').forEach(el => el.classList.remove('active'));
+    if (selectedCell) {
+        const prev = document.getElementById(`cell-${selectedCell.x}-${selectedCell.y}`);
+        if (prev) prev.classList.remove('selected');
+        selectedCell = null;
+        showNoSelection();
+    }
+    belt = { end: null, history: [] };
+    document.getElementById('boardGrid').style.cursor = 'copy';
+    document.getElementById('btnBelt').textContent = 'Stop extending';
+    document.getElementById('btnBelt').classList.add('on');
+    setBeltMsg('Click a blank square to start a belt, or a belt to continue it. Esc leaves the mode.');
+}
+
+// refresh=false when the grid is about to be rebuilt anyway (loading a board).
+function stopBeltMode(refresh = true) {
+    if (!belt) return;
+    const end = belt.end;
+    belt = null;
+    document.getElementById('boardGrid').style.cursor = 'default';
+    document.getElementById('btnBelt').textContent = 'Extend belt';
+    document.getElementById('btnBelt').classList.remove('on');
+    document.getElementById('btnEndBelt').style.display = 'none';
+    setBeltMsg('');
+    if (refresh && end && cellAt(end.x, end.y)) refreshCell(end.x, end.y);
 }
 
 // ── Select and show props ──────────────────────────────────────────────────
