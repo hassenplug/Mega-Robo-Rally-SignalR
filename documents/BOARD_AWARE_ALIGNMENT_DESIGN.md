@@ -10,7 +10,9 @@ prototype (offline, same evening) reads 47% of belt pictures (85% of straight be
 1.6 mm at p90 of an independent fit of the belt print ("Belt prototype"). Built into the game the same
 evening, acting on belt squares (setting `GridAlignment:PhaseCorrectionBelts`); not yet played ("Belt reading in
 the game"). First played 2026-12-22 (board 17): 91% of 56 belt nudge checks moved within ±30% of what was asked, and none
-the wrong way ("Game 2026-12-22"). Steps 4-6 are a plan for the rest.** Follows [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md)
+the wrong way ("Game 2026-12-22"). An offline prototype then read belts across the view from the square
+beyond: within about 2 mm at p90, adding about one nudge a turn ("Across prototype"); not built. Steps 4-6 are
+a plan for the rest.** Follows [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md)
 Phase 3 (the camera correction once per phase) and the game reviews in
 [ROBOT_MOVEMENT_HANDOFF.md](ROBOT_MOVEMENT_HANDOFF.md).
 
@@ -803,6 +805,64 @@ page changes). `game_review.py "12-22=2026-12-22 20:25..2026-12-22 22:00"`. Serv
 - **Turns and IMU** as before: end error |p90| 1.2-1.4°; IMU creep about 0; 140 recalibrations.
 - **Small log quirk:** a value that rounds to zero from below is logged as `-+0.0`. This comes from .NET's
   `+0.0;-0.0` format and is older than this change. `game_review.py` already reads it.
+
+### Across prototype, 2026-12-22 (offline, all board-era frames)
+
+A belt running across the view, or a turn whose sides run out, puts its black band right up to both column
+seams of the square ahead, so neither the two-seam nor the belt reading sees them. The seams carry on into the
+square beyond, though. `tools/movement_review/across_proto.py` runs the belt reading (light margins, a pair a
+square apart or one seam, height fixed at 46.2 mm) over that square's rows (110-175 mm from the camera instead
+of 50-100). It does this only when the board file says the side seams there are readable. Run:
+`python3 -I across_proto.py oneseam.csv [--draw N]` (about 40 s for 4,771 frames).
+
+- **The board files match the log.** For all 4,744 frames, the saved board layouts give the same square ahead as
+  `phase-log.csv`.
+- **Accurate where it can be checked.** "Far − two-seam" means the far reading minus the detector's own two-seam
+  reading of the same frame.
+  - On plain squares ahead (the sanity set, 636 read) it is within 2 mm for 97%, p90 1.34 mm:
+    - pairs: p90 1.13 mm;
+    - a single seam: p90 1.8-2.1 mm.
+  - With a belt ahead, on frames the detector trusted but the board check blocked:
+    - both sides of the square beyond readable (112): p90 1.59 mm;
+    - one side readable (88): p90 2.55 mm, 80% within 2 mm.
+  - It agrees with the in-game belt reading on 31 frames where both read: p90 1.95 mm.
+- **By eye** (10 frames drawn): the green column lines follow real tile seams in every frame, including two read
+  from one seam. One of those had the square beyond half hidden by the board-edge rail.
+- **The middle of the column beyond is no guard here.** It reads dark (median 0.42) when the square beyond is
+  another belt along the view, which is expected. It reads light on plain squares (0.94) and flag squares (0.86).
+  The light-margin test and the board's readable-sides check are what keep it safe.
+- **Coverage is small.** It is limited by what lies beyond.
+  - Belts across the view (707 frames):
+    - the square beyond is readable on 165 and read on 103;
+    - otherwise the square beyond is another belt 379 times (wide belts, or a belt turning), off the board 150
+      times, or a pit 9 times.
+  - Counting every belt picture the near belt reading misses, and allowing one readable side, the far reading
+    adds per game day:
+
+    | Day | Far readings added | Of them 5 mm or more |
+    |---|---|---|
+    | 12-12 (three games) | 139 | 105 |
+    | 12-14 | 37 | 18 |
+    | 12-19 | 25 | 15 |
+    | 12-20 | 74 | 47 |
+    | 12-22 | 51 | 28 |
+
+    On 12-22 that is 7% of 689 pictures, about one more nudge a turn.
+- **The next-picture check can't score it, but shows why it matters.** After a far reading, the next picture
+  differs by median 8.8 mm after 2 squares (12.1 after 3+), against 4.4 / 4.2 between trusted readings. The
+  reading isn't the cause:
+  - On the 23 such pairs where the detector also trusted the first frame, its own two-seam reading gives the
+    same spread (median 7.9 mm, p90 21.6; the far reading: 7.4 and 21.7).
+  - Robots that start facing a belt drift sideways more over their next moves, for example T16 P2 Smashbot,
+    whose odometry shows 21-22 mm sideways on each of two 1-square drives.
+- **Recommendation: build it as a fallback for the belt reading.**
+  - When to read: a belt is ahead, the near belt reading has nothing, and the board says at least one side of
+    the square beyond is readable.
+  - What to accept: a pair, or a single seam on a readable side.
+  - What to do: a sideways nudge only. Log it in its own columns, with "far" in the verdict, so its nudge
+    checks can be scored apart.
+  - No column-middle guard.
+  - Cost: one more `BeltSide` pass on the samplings already made, a few ms.
 
 ### 3. Prototype offline
 

@@ -211,6 +211,15 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
   - Trusted sideways: median 2.9 mm, p90 11.0.
   - About 8 nudges a turn, and the capture still fits: max 4.1 s of 7.
   - The guard rejected 2 pictures, both false alarms on turn tiles. See the plan's "Game 2026-12-22".
+- **Across prototype, 2026-12-22 (offline, `tools/movement_review/across_proto.py`; not in the game).**
+  - When a belt runs across the view, it reads the column seams in the square beyond instead (rows 110-175 mm).
+  - Within 2 mm of the two-seam reading: p90 1.3 mm on plain squares, 1.6 mm (both sides) and 2.6 mm (one side)
+    on belt frames. The drawn frames look right.
+  - It adds 25-140 readings a game, about half of them 5 mm or more; about one more nudge a turn on 12-22.
+  - Mostly it is limited by what lies beyond: another belt or the board edge.
+  - Robots facing a belt drift sideways about twice as much over the next 2-3 squares as others, so these are
+    the pictures worth correcting.
+  - Recommended as a fallback for the belt reading. See the plan's "Across prototype".
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
 
 **Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.
