@@ -78,6 +78,81 @@ public class SeamDetectorTests
         Assert.Equal(0.0, a.YawDeg, 6);
     }
 
+    // A belt running across the square beyond the one ahead (2026-12-19). Its tick row and black band are
+    // lines too, 20-35 mm past the seam. Taking the line nearest 105 mm read these robots 12-19 mm too far
+    // forward as 8-16 mm too far back (120.1, 120.0, 112.2), and they were nudged further forward. The seam
+    // is the strong line nearest the camera, or the other line of its double line. Checked by eye, and by the
+    // column's width at that row.
+    [Theory]
+    [InlineData("T13_P1_Twitch_AIM-427D7018_195345_425.jpg", 86.6)]
+    [InlineData("T13_P5_Hulk_X90_AIM-3A8A8B18_195513_981.jpg", 85.3)]
+    [InlineData("T17_P3_Spinbot_AIM-1AA57518_200820_725.jpg", 91.5)]
+    public void CrossSeam_BeltBeyond_IsTheStrongLineNearestTheCamera(string file, double aheadMm)
+    {
+        var a = SeamDetector.Analyze(Frame(file));
+
+        Assert.True(a.Trusted, a.Verdict);
+        Assert.Equal(aheadMm, a.AheadMm!.Value, 1.0);
+    }
+
+    // The belt reading (BOARD_AWARE_ALIGNMENT_DESIGN.md, "Belt reading"), on frames facing a belt. The
+    // expected values are the prototype's (tools/movement_review/belt_proto.py, camera height 46.2 mm), which
+    // this port matched on 3,878 of 3,885 frames (the rest sit on a 0.75 threshold), within 0.01 mm at p99.
+    // These five have the top 100 rows (the room above the board's rail) blanked; the detector never looks
+    // there, and their readings didn't change. Pair, left and right seam checked by eye. On none of them does
+    // the detector trust the two seams nearest the middle: it takes belt print for a seam.
+    [Theory]
+    [InlineData("T13_P3_Spinbot_AIM-1A5E7918_131524_711.jpg", 3.23, "pair")]         // centred on the belt; an independent fit of the belt print reads +4.0
+    [InlineData("T03_P4_Spinbot_AIM-1AA57518_213940_301.jpg", -19.50, "left seam")]  // the right seam is off the frame; the fit reads -21.0
+    [InlineData("T15_P2_Spinbot_AIM-1AA57518_200151_187.jpg", 5.25, "right seam")]  // belt beside on the left: its seam is dark on that side
+    public void Belt_ReadsSidewaysFromTheSeamsWithLightMargins(string file, double sideMm, string verdict)
+    {
+        var a = SeamDetector.Analyze(Frame(file), belt: true);
+
+        Assert.False(a.Trusted);
+        Assert.Equal(verdict, a.BeltVerdict);
+        Assert.Equal(sideMm, a.BeltSideMm!.Value, 0.3);
+        Assert.InRange(a.BeltCentre!.Value, 0.2, 0.5);   // the black band down the middle
+    }
+
+    // The board put a belt ahead, but the camera looks down a plain column (by eye): the robot was ~62 mm off its
+    // square. The two seams read are the plain column's (+15.5 mm), and the game nudged it 14 mm the wrong way.
+    [Fact]
+    public void Belt_Guard_LightColumnMiddle_NoReading()
+    {
+        var a = SeamDetector.Analyze(Frame("T03_P5_Trundlebot_AIM-427D7018_213957_931.jpg"), belt: true);
+
+        Assert.True(a.Trusted);                     // the two-seam reading is fine, for the wrong column
+        Assert.Null(a.BeltSideMm);
+        Assert.StartsWith("column middle is light", a.BeltVerdict);
+        Assert.True(a.BeltCentre >= SeamDetector.BeltCentreDark);
+    }
+
+    // A fast belt running across the view right in front: no lines with light floor on both sides.
+    [Fact]
+    public void Belt_AcrossTheView_NoReading()
+    {
+        var a = SeamDetector.Analyze(Frame("T09_P3_Spinbot_AIM-1AA57518_194222_353.jpg"), belt: true);
+
+        Assert.Null(a.BeltSideMm);
+        Assert.Equal("no seam light on both sides", a.BeltVerdict);
+    }
+
+    // Asking for the belt reading changes nothing else; without asking, there is none.
+    [Theory]
+    [InlineData("T05_P4_Twitch_AIM-328D8418_153957_129.jpg")]   // trusted, plain tile
+    [InlineData("T13_P3_Spinbot_AIM-1A5E7918_131524_711.jpg")]  // not trusted, belt
+    public void Belt_OnlyAddsTheBeltFields(string file)
+    {
+        var plain = SeamDetector.Analyze(Frame(file));
+        var belt = SeamDetector.Analyze(Frame(file), belt: true);
+
+        Assert.Null(plain.BeltVerdict);
+        Assert.Null(plain.BeltSideMm);
+        Assert.NotNull(belt.BeltVerdict);
+        Assert.Equal(plain, belt with { BeltSideMm = null, BeltVerdict = null, BeltCentre = null });
+    }
+
     private static string FindTestData(string fileName)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)

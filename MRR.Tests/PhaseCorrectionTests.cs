@@ -132,6 +132,111 @@ public class PhaseCorrectionTests
         Assert.Equal(-10, plan.ForwardNudgeMm);
     }
 
+    // What the board says, for the board check (BoardSeams.Look builds these from a real board).
+    private static BoardSeams.View Board(bool sideSeams, bool crossSeam, string reason, bool beltAhead = false) =>
+        new(1, 2, 3, MRR.Direction.Up, beltAhead ? "10:1" : "0:0", "0:0", "0:0", "0:0", sideSeams, crossSeam, reason, beltAhead);
+
+    private static BoardSeams.View BeltAhead(bool sideSeams = false) =>
+        Board(sideSeams, false, sideSeams ? "far seam unreadable (far seam: NormalBelt ahead)"
+                                          : "side seams unreadable (left seam: NormalBelt ahead)", beltAhead: true);
+
+    private static PhaseCorrection.Plan WithBelts(SeamAnalysis seams, BoardSeams.View board, CameraCalibration.Offset? offset = null)
+    {
+        PhaseCorrection.BeltsEnabled = true;
+        try { return PhaseCorrection.PlanFor(seams, offset ?? Offset(0, 0, aheadMm: 103), false, board); }
+        finally { PhaseCorrection.BeltsEnabled = false; }
+    }
+
+    [Fact]
+    public void Belt_NudgesSidewaysFromTheBeltReading_Only()
+    {
+        var seams = WithAhead(Reading(2, 12, trusted: false), 93) with { BeltSideMm = 8, BeltVerdict = "pair" };
+        var plan = WithBelts(seams, BeltAhead());
+        Assert.True(plan.FromBelt);
+        Assert.Equal(-8, plan.NudgeMm);
+        Assert.Equal(8.0, plan.SideMm!.Value, 6);
+        Assert.Equal(0, plan.ForwardNudgeMm);         // no forward, and no heading: the belt reading has neither
+        Assert.Null(plan.HeadingCorrectionDeg);
+        Assert.Equal("belt pair: sideways +8.0 mm: nudge 8 mm left", plan.Reason);
+    }
+
+    [Fact]
+    public void Belt_ReplacesATrustedTwoSeamReading()
+    {
+        // The board says the belt's side seams are readable and the detector trusts its pair, but with a belt
+        // ahead the belt reading (with its guard) decides.
+        var seams = Reading(2, 12) with { BeltSideMm = -3, BeltVerdict = "left seam" };
+        var plan = WithBelts(seams, BeltAhead(sideSeams: true));
+        Assert.True(plan.IsNone);
+        Assert.Equal("belt left seam: sideways -3.0 mm, within 5 mm", plan.Reason);
+    }
+
+    [Fact]
+    public void Belt_NoBeltReading_DoesNothing()
+    {
+        var seams = Reading(0, 12) with { BeltVerdict = "column middle is light (+12.0 mm read; not the belt the board shows)" };
+        var plan = WithBelts(seams, BeltAhead(sideSeams: true));
+        Assert.True(plan.IsNone);
+        Assert.Equal("belt: column middle is light (+12.0 mm read; not the belt the board shows)", plan.Reason);
+    }
+
+    [Fact]
+    public void Belt_SwitchedOff_ActsAsBefore()
+    {
+        var seams = Reading(0, 12, trusted: false) with { BeltSideMm = 8, BeltVerdict = "pair" };
+        var plan = PhaseCorrection.PlanFor(seams, Offset(0, 0), false, BeltAhead());
+        Assert.True(plan.IsNone);
+        Assert.False(plan.FromBelt);
+        Assert.StartsWith("board: side seams unreadable", plan.Reason);
+    }
+
+    [Fact]
+    public void Belt_NeedsTheBoardCheck()
+    {
+        PhaseCorrection.BoardCheckEnabled = false;
+        try
+        {
+            var seams = Reading(0, 12) with { BeltSideMm = 8, BeltVerdict = "pair" };
+            var plan = WithBelts(seams, BeltAhead());
+            Assert.False(plan.FromBelt);
+            Assert.Equal(-12, plan.NudgeMm);              // the two-seam reading, as without a board
+        }
+        finally { PhaseCorrection.BoardCheckEnabled = true; }
+    }
+
+    [Fact]
+    public void Board_SideSeamsUnreadable_DoesNothing()
+    {
+        var plan = PhaseCorrection.PlanFor(WithAhead(Reading(2, 12), 93), Offset(0, 0, aheadMm: 103), false,
+            Board(false, false, "side seams unreadable (right seam: NormalBelt beside it)"));
+        Assert.True(plan.IsNone);   // no heading reference either: it comes from the same seams
+        Assert.Equal("board: side seams unreadable (right seam: NormalBelt beside it)", plan.Reason);
+    }
+
+    [Fact]
+    public void Board_FarSeamUnreadable_NudgesSidewaysButNotForward()
+    {
+        var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 12), 93), Offset(0, 0, aheadMm: 103), false,
+            Board(true, false, "far seam unreadable (far seam: NormalBelt ahead)"));
+        Assert.Equal(-12, plan.NudgeMm);
+        Assert.Equal(0, plan.ForwardNudgeMm);
+        Assert.Contains("forward -10.0 mm not used (board: far seam unreadable", plan.Reason);
+    }
+
+    [Fact]
+    public void Board_CheckSwitchedOff_ActsAsWithoutABoard()
+    {
+        PhaseCorrection.BoardCheckEnabled = false;
+        try
+        {
+            var plan = PhaseCorrection.PlanFor(WithAhead(Reading(0, 12), 93), Offset(0, 0, aheadMm: 103), false,
+                Board(false, false, "side seams unreadable (left seam: Pit beside it)"));
+            Assert.Equal(-12, plan.NudgeMm);
+            Assert.Equal(-10, plan.ForwardNudgeMm);
+        }
+        finally { PhaseCorrection.BoardCheckEnabled = true; }
+    }
+
     [Fact]
     public void Forward_IsOnlyMeasuredWhenSwitchedOff()
     {

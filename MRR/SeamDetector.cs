@@ -64,6 +64,22 @@ public record SeamAnalysis
     /// is). Larger = the robot is further back. Only on trusted readings.
     /// </summary>
     public double? AheadMm { get; init; }
+
+    /// <summary>
+    /// Sideways from the belt reading (SeamDetector.Analyze with belt: true, for a belt in the square ahead):
+    /// mm from the middle of the column, positive = right of center, like SideMm. Null when not asked for or
+    /// not read; BeltVerdict says which.
+    /// </summary>
+    public double? BeltSideMm { get; init; }
+
+    /// <summary>How BeltSideMm was read ("pair", "left seam", "right seam") or why it wasn't; null when not asked for.</summary>
+    public string? BeltVerdict { get; init; }
+
+    /// <summary>
+    /// The guard's measure: brightness of the middle of the column the belt reading puts the robot in, as a share
+    /// of the floor's light level (a belt's black band reads about 0.4, a plain tile about 0.94). Null when not read.
+    /// </summary>
+    public double? BeltCentre { get; init; }
 }
 
 public static class SeamDetector
@@ -88,12 +104,22 @@ public static class SeamDetector
     // came out 405-413 px at 640x480 (from pairs of cross seams one square apart, which need no lens
     // constant). It was found on 725 of 736 trusted frames and matched the two-corner detector's
     // corners within 4.4 px on 90% of the 206 frames both read (0.6 mm per px).
-    // The seam taken is the one nearest AheadNominalMm, in mm, within half a square of it (2026-12-08;
-    // was within 35% of the pixel offset, 78-161 mm). Seams are a square apart, so only one can
-    // qualify. The old window cut off at 78 mm: a robot ~25 mm too far forward read the seam a square
-    // further, ~150 mm (10 such readings in the 2026-12-08 evening game, all left for the GM).
+    // The seam is looked for within half a square of AheadNominalMm (2026-12-08; was within 35% of the
+    // pixel offset, 78-161 mm). The old window cut off at 78 mm: a robot ~25 mm too far forward read the
+    // seam a square further, ~150 mm (10 such readings in the 2026-12-08 evening game, all left for the GM).
+    // Seams are a square apart, so only one is in the window, but printed tiles beyond it add lines too:
+    // a belt's tick row and black band, 20-35 mm past the seam. Taking the line nearest AheadNominalMm
+    // then read a robot 10-19 mm too far forward as 8-16 mm too far back, and the nudge pushed it further
+    // (4 times on 2026-12-19, T13 P1/P3/P5 and T17 P3; the seam scored 0.99-1.0, the belt line
+    // 0.59-0.96). So the strong line (CrossStrongScore) nearest the camera marks the seam: on a plain tile
+    // there is nothing nearer. Lines more than DoubleLineMm from it are dropped, and of the rest the one
+    // nearest AheadNominalMm is taken, as before: a seam often shows as two lines 2-4 mm apart, and
+    // taking the nearer one instead moved 54 readings by 2-4 mm. With no strong line nothing changes. On
+    // the 623 trusted board-16 frames the board check passed (2026-12-12 to 12-19), this changed 9
+    // readings, all belt print taken before, by 16-53 mm. It can be wrong when the square ahead isn't the
+    // plain one the board says (a robot a square off): a belt's lines are nearer than its seam.
     public const double FocalPx = 408, AheadNominalMm = 105, AheadWindowMm = SquareMm / 2;
-    private const double CrossMinScore = 0.55, CrossInset = 0.12;
+    private const double CrossMinScore = 0.55, CrossStrongScore = 0.9, DoubleLineMm = 6, CrossInset = 0.12;
 
     // Everything below is tuned at half the camera's 640x480: a 320x240 frame.
     private const int W = 320, H = 240;
@@ -109,26 +135,48 @@ public static class SeamDetector
     private const double MinVanishingY = 0.08 * H, MaxVanishingY = 0.32 * H;
     private const double ColumnSlopeMin = 0.2;      // seams nearer vertical than this are not the column's
 
-    public static SeamAnalysis Analyze(byte[] imageData)
+    // Belt reading (BOARD_AWARE_ALIGNMENT_DESIGN.md, "Belt prototype" and "Belt reading"; port of
+    // tools/movement_review/belt_proto.py). A belt's print puts lines through the vanishing point too, about
+    // 15 mm apart, so the column seams can't be told from them by position. What differs is beside them: a seam
+    // has the tiles' light margins on both sides (a belt's side edges are light grey from 1.8 to 9.1 mm in from
+    // the seam), a print line has the green rollers or the black band on at least one side. So the lines light
+    // BeltMarginMm either side, over the rows of the square ahead, are the seams; sideways is read from a pair
+    // of them a square apart, or one alone, with the camera height fixed. Offline, on 7 games: within 1.6 mm at
+    // p90 of an independent fit of the belt art's profile (420 frames), and on 47% of belt pictures.
+    // Every robot's daily median camera height was 45.4-46.7 mm (sd 0.7-1.0) over those games.
+    public const double BeltCameraHeightMm = 46.2;
+    private const double BeltMarginMm = 4.5;        // middle of a belt's light margin
+    private const double BeltNearMm = 50, BeltFarMm = 100;   // the square ahead's rows (nothing is seen nearer than ~48 mm)
+    private const double BeltLight = 0.75;          // light = at least this share of the floor's light level,
+    private const double BeltLightPercentile = 0.95; // which is this percentile of those rows
+    private const double BeltHeightToleranceMm = 3; // a pair: the height its spacing implies, within this
+    // Guard: every belt tile has its black band through the middle, so the middle +-BeltCentreMm of the column
+    // read must be dark. Light means the camera looks down a plain column: the robot is over half a square out,
+    // or not where the game thinks, and the seams are the wrong column's. Belt columns read a median of 0.38
+    // (p99 0.79), plain ones 0.94 (p5 0.87). In 7 games 2 of 244 sideways nudges came from such frames.
+    private const double BeltCentreMm = 15;
+    public const double BeltCentreDark = 0.75;
+
+    /// <param name="belt">Also read sideways the belt way (BeltSideMm): for a belt in the square ahead.</param>
+    public static SeamAnalysis Analyze(byte[] imageData, bool belt = false)
     {
         try
         {
             var luma = FullLuma(imageData);
-            var a = AnalyzeHalf(Half(luma, 0));
-            if (!a.Trusted) return a;
-            var b = AnalyzeHalf(Half(luma, 1));
-            if (!b.Trusted) return a with { Trusted = false, Verdict = $"unstable (second sampling: {b.Verdict})" };
-            double dSide = Math.Abs(a.SideMm!.Value - b.SideMm!.Value), dYaw = Math.Abs(a.YawDeg - b.YawDeg);
-            if (dSide > MaxSelfCheckSideMm || dYaw > MaxSelfCheckYawDeg)
-                return a with { Trusted = false, Verdict = $"unstable (the two samplings differ by {dSide:F1} mm, {dYaw:F1}°)" };
-            var both = a with
+            var g0 = Half(luma, 0);
+            var (a, la) = AnalyzeHalf(g0);
+            (SeamAnalysis Analysis, Sampling? Lines)? second = null;
+            SeamAnalysis result;
+            if (!a.Trusted) result = a;
+            else
             {
-                VanishingX = (a.VanishingX + b.VanishingX) / 2,
-                VanishingY = (a.VanishingY + b.VanishingY) / 2,
-                LeftSlope = (a.LeftSlope + b.LeftSlope) / 2,
-                RightSlope = (a.RightSlope + b.RightSlope) / 2,
-            };
-            return WithCrossSeam(both, luma);
+                second = AnalyzeHalf(Half(luma, 1));
+                var b = second.Value.Analysis;
+                result = TwoSamplings(a, b, luma);
+            }
+            if (!belt) return result;
+            second ??= AnalyzeHalf(Half(luma, 1));
+            return WithBelt(result, g0, la, second.Value.Lines);
         }
         catch (Exception ex)
         {
@@ -137,9 +185,146 @@ public static class SeamDetector
         }
     }
 
+    // Both samplings trusted and agreeing: their average, with the cross seam; otherwise the first, not trusted.
+    private static SeamAnalysis TwoSamplings(SeamAnalysis a, SeamAnalysis b, int[] luma)
+    {
+        if (!b.Trusted) return a with { Trusted = false, Verdict = $"unstable (second sampling: {b.Verdict})" };
+        double dSide = Math.Abs(a.SideMm!.Value - b.SideMm!.Value), dYaw = Math.Abs(a.YawDeg - b.YawDeg);
+        if (dSide > MaxSelfCheckSideMm || dYaw > MaxSelfCheckYawDeg)
+            return a with { Trusted = false, Verdict = $"unstable (the two samplings differ by {dSide:F1} mm, {dYaw:F1}°)" };
+        var both = a with
+        {
+            VanishingX = (a.VanishingX + b.VanishingX) / 2,
+            VanishingY = (a.VanishingY + b.VanishingY) / 2,
+            LeftSlope = (a.LeftSlope + b.LeftSlope) / 2,
+            RightSlope = (a.RightSlope + b.RightSlope) / 2,
+        };
+        return WithCrossSeam(both, luma);
+    }
+
+    /// <summary>One sampling's vanishing point (320x240 pixels) and the lines through it (in vote order).</summary>
+    private sealed record Sampling(double Vx, double Vy, List<(double Slope, int Votes)> Lines);
+
+    // The belt reading from both samplings (each must read, and agree within MaxSelfCheckSideMm), then the guard.
+    // Both use the first sampling's image, as the prototype did.
+    private static SeamAnalysis WithBelt(SeamAnalysis a, float[] g0, Sampling? s0, Sampling? s1)
+    {
+        if (s0 == null || s1 == null) return a with { BeltVerdict = "no vanishing point" };
+        var (v0, m0) = BeltSide(g0, s0);
+        var (v1, m1) = BeltSide(g0, s1);
+        if (v0 is not double x0) return a with { BeltVerdict = m0 };
+        if (v1 is not double x1) return a with { BeltVerdict = m1 };
+        if (Math.Abs(x0 - x1) > MaxSelfCheckSideMm) return a with { BeltVerdict = "samplings disagree" };
+        double side = (x0 + x1) / 2;
+        string method = m0 == m1 ? m0 : m0 == "pair" || m1 == "pair" ? "pair" : m0;
+        double? centre = CentreShare(g0, (s0.Vx + s1.Vx) / 2, (s0.Vy + s1.Vy) / 2, side);
+        if (centre >= BeltCentreDark)
+            return a with { BeltVerdict = $"column middle is light ({side:+0.0;-0.0} mm read; not the belt the board shows)", BeltCentre = centre };
+        return a with { BeltSideMm = side, BeltVerdict = method, BeltCentre = centre };
+    }
+
+    // The rows of the square ahead in the 320x240 frame, for a vanishing point at row vy.
+    private static (int First, int Last) BeltRows(double vy)
+    {
+        double h = BeltCameraHeightMm, f = FocalPx / 2;
+        return (Math.Max(Top, (int)(vy + f * h / BeltFarMm)), Math.Min(H - 1, (int)(vy + f * h / BeltNearMm)));
+    }
+
+    // The floor's light level: BeltLightPercentile of every other pixel in those rows.
+    private static double LightLevel(float[] g, int y0, int y1)
+    {
+        var band = new List<float>();
+        for (int y = y0; y <= y1; y++)
+            for (int x = 0; x < W; x += 2) band.Add(g[y * W + x]);
+        band.Sort();
+        return band[(int)(BeltLightPercentile * (band.Count - 1))];
+    }
+
+    // One sampling: (sideways mm, method) from the lines light on both sides, or (null, why).
+    private static (double? Side, string Method) BeltSide(float[] g, Sampling s)
+    {
+        double h = BeltCameraHeightMm, ownMax = SquareMm / BeltCameraHeightMm, d = BeltMarginMm / h;
+        var (y0, y1) = BeltRows(s.Vy);
+        int rows = y1 - y0 + 1;
+        // Lines of the robot's own column (|X| < a square), each classified by the floor beside it.
+        var own = s.Lines.Where(l => Math.Abs(l.Slope) > ColumnSlopeMin && Math.Abs(l.Slope) < ownMax).ToList();
+        var kind = new Dictionary<double, string>();
+        if (rows < 8) foreach (var l in own) kind[l.Slope] = "not";
+        else
+        {
+            double light = BeltLight * LightLevel(g, y0, y1);
+            // Mean brightness along the line through the vanishing point with slope b, or null when under
+            // half its rows are in the frame.
+            double? Beside(double b)
+            {
+                double sum = 0; int n = 0;
+                for (int y = y0; y <= y1; y++)
+                {
+                    double x = s.Vx + b * (y - s.Vy);
+                    if (x < 0 || x > W - 1) continue;
+                    sum += g[y * W + (int)Math.Round(x)]; n++;
+                }
+                return n >= rows / 2 ? sum / n : null;
+            }
+            foreach (var (b, _) in own)
+            {
+                double?[] sides = [Beside(b - d), Beside(b + d)];
+                var known = sides.Where(v => v != null).Select(v => v!.Value).ToList();
+                kind[b] = known.Count == 0 || known.Any(v => v < light) ? "not" : known.Count == 2 ? "seam" : "half";
+            }
+        }
+        var lefts = own.Where(l => l.Slope < 0 && kind[l.Slope] != "not").ToList();
+        var rights = own.Where(l => l.Slope > 0 && kind[l.Slope] != "not").ToList();
+
+        // A pair a square apart with at least one confirmed seam: most confirmed seams, then most votes.
+        (int Seams, int Votes, double L, double R)? best = null;
+        foreach (var l in lefts)
+            foreach (var r in rights)
+            {
+                bool lSeam = kind[l.Slope] == "seam", rSeam = kind[r.Slope] == "seam";
+                if (!lSeam && !rSeam || Math.Abs(SquareMm / (r.Slope - l.Slope) - h) > BeltHeightToleranceMm) continue;
+                var c = ((lSeam ? 1 : 0) + (rSeam ? 1 : 0), l.Votes + r.Votes, l.Slope, r.Slope);
+                if (best is not { } bb || c.CompareTo(bb) > 0) best = c;
+            }
+        if (best is { } p) return (-h * (p.L + p.R) / 2, "pair");
+
+        var sl = lefts.Where(l => kind[l.Slope] == "seam").ToList();
+        var sr = rights.Where(r => kind[r.Slope] == "seam").ToList();
+        if (sl.Count > 0 && sr.Count > 0) return (null, "seams that are not a square apart");
+        // The first with the most votes (the lines are in vote order).
+        if (sl.Count > 0) return (-SquareMm / 2 - h * sl.First(l => l.Votes == sl.Max(x => x.Votes)).Slope, "left seam");
+        if (sr.Count > 0) return (SquareMm / 2 - h * sr.First(r => r.Votes == sr.Max(x => x.Votes)).Slope, "right seam");
+        return (null, "no seam light on both sides");
+    }
+
+    // The guard's measure: mean brightness of the middle +-BeltCentreMm of the column the reading puts the robot
+    // in (lines every 1.5 mm), as a share of the floor's light level; null when under half of it is in the frame.
+    private static double? CentreShare(float[] g, double vx, double vy, double side)
+    {
+        var (y0, y1) = BeltRows(vy);
+        int rows = y1 - y0 + 1;
+        if (rows < 8) return null;
+        double h = BeltCameraHeightMm, total = 0;
+        int lines = 0, missing = 0;
+        for (int i = 0; i <= 20; i++)
+        {
+            double b = (-side - BeltCentreMm + 1.5 * i) / h, sum = 0;
+            int n = 0;
+            for (int y = y0; y <= y1; y++)
+            {
+                double x = Math.Round(vx + b * (y - vy));
+                if (x < 0 || x > W - 1) continue;
+                sum += g[y * W + (int)x]; n++;
+            }
+            if (n >= rows / 2) { total += sum / n; lines++; } else missing++;
+        }
+        return missing > 21 / 2.0 ? null : total / lines / LightLevel(g, y0, y1);
+    }
+
     // The cross seam inside the robot's column (full resolution): rows where a thin, flat dark line
-    // runs across most of the column between the two column seams (tilts up to +-0.06 tried), the
-    // strongest first; the one nearest AheadNominalMm ahead (in mm, within half a square) is taken.
+    // runs across most of the column between the two column seams (tilts up to +-0.06 tried). Of those
+    // within half a square of AheadNominalMm, the strong one nearest the camera is taken; with none strong,
+    // the one nearest AheadNominalMm.
     private static SeamAnalysis WithCrossSeam(SeamAnalysis a, int[] luma)
     {
         int fw = 2 * W, fh = 2 * H;
@@ -171,20 +356,18 @@ public static class SeamDetector
             }
         }
 
-        // Strong rows, 6 px apart at least, then the one nearest AheadNominalMm (in mm) within the window.
+        // Rows that score, 6 px apart at least (strongest first), within the window. The strong one nearest
+        // the camera (lowest in the frame) marks the seam: lines more than DoubleLineMm from it are print.
+        // Of the rest, the one nearest AheadNominalMm, as before: a seam often shows as two lines 2-4 mm apart.
         var peaks = new List<int>();
         foreach (int y in Enumerable.Range(0, fh).Where(y => score[y] >= CrossMinScore).OrderByDescending(y => score[y]))
             if (peaks.All(p => Math.Abs(p - y) > 6)) peaks.Add(y);
-        int? best = null;
-        double bestErr = double.MaxValue;
-        foreach (int y in peaks)
-        {
-            if (y <= vy) continue;
-            double err = Math.Abs(focalH / (y - vy) - AheadNominalMm);
-            if (err > AheadWindowMm || err >= bestErr) continue;
-            best = y; bestErr = err;
-        }
-        return best is int row ? a with { CrossSeamY = (double)row / fh, AheadMm = focalH / (row - vy) } : a;
+        double Mm(int y) => focalH / (y - vy);
+        var inWindow = peaks.Where(y => y > vy && Math.Abs(Mm(y) - AheadNominalMm) <= AheadWindowMm).ToList();
+        int? nearestStrong = inWindow.Where(y => score[y] >= CrossStrongScore).Select(y => (int?)y).Max();
+        var seam = nearestStrong is int s ? inWindow.Where(y => Math.Abs(Mm(y) - Mm(s)) <= DoubleLineMm) : inWindow;
+        int? best = seam.OrderBy(y => Math.Abs(Mm(y) - AheadNominalMm)).Select(y => (int?)y).FirstOrDefault();
+        return best is int row ? a with { CrossSeamY = (double)row / fh, AheadMm = Mm(row) } : a;
     }
 
     // Full resolution: dark against the 33x33 mean around it, with lighter floor 2-10 px above and
@@ -225,15 +408,17 @@ public static class SeamDetector
         return grown;
     }
 
-    // One sampling: seam pixels, the strongest lines, their vanishing point, the column's seams.
-    private static SeamAnalysis AnalyzeHalf(float[] gray)
+    // One sampling: seam pixels, the strongest lines, their vanishing point, the column's seams. Also the
+    // vanishing point and the lines through it, for the belt reading.
+    private static (SeamAnalysis Analysis, Sampling? Lines) AnalyzeHalf(float[] gray)
     {
         var mask = ThinDarkSteep(gray);
         var (xs, ys) = Pixels(mask);
         var lines = Refine(xs, ys, Peaks(HoughSteep(xs, ys)));
         var vp = FitVanishingPoint(lines);
-        if (vp == null) return SeamAnalysis.None;
+        if (vp == null) return (SeamAnalysis.None, null);
         var (vx, vy, slopes) = vp.Value;
+        var sampling = new Sampling(vx, vy, lines.Where(l => slopes.Contains(l.Slope)).Select(l => (l.Slope, l.Votes)).ToList());
 
         double? left = null, right = null;
         foreach (var b in slopes)
@@ -249,7 +434,7 @@ public static class SeamDetector
         string verdict = analysis.CameraHeightMm is not double h ? "seams on one side only"
             : h >= MinCameraHeightMm && h <= MaxCameraHeightMm ? "trusted"
             : $"camera height {h:F0} mm (a seam was something else)";
-        return analysis with { Trusted = verdict == "trusted", Verdict = verdict };
+        return (analysis with { Trusted = verdict == "trusted", Verdict = verdict }, sampling);
     }
 
     // Luma (ITU-R 601, as PIL's "L" mode the prototype used) of the full 640x480 frame.

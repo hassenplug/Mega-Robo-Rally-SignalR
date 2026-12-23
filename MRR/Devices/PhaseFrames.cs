@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 
 namespace MRR.Devices
 {
@@ -16,8 +17,11 @@ namespace MRR.Devices
     /// nothing here throws.
     ///
     /// Files: {ImageDirectory}/T{turn}_P{phase}_{robot}_{hostname}_{time}.jpg, and one line per robot
-    /// per phase in {ImageDirectory}/phase-log.csv (the reading and what was done), since the server
-    /// log does not survive a reboot of the Pi.
+    /// per phase in {ImageDirectory}/phase-log.csv (the reading, where the game thinks the robot is,
+    /// what the board says about the seams in view, what was done, and with a belt ahead the belt
+    /// reading; new columns start a new file, see Log), since the server log does not
+    /// survive a reboot of the Pi. The board layout goes to {ImageDirectory}/board-{id}-{time}.json
+    /// whenever it differs from the last one written (BOARD_AWARE_ALIGNMENT_DESIGN.md, step 1).
     /// </summary>
     public static class PhaseFrames
     {
@@ -53,7 +57,10 @@ namespace MRR.Devices
         /// game state (no position, no status), so that comes from loadStates.</param>
         /// <param name="loadStates">The robots' positions and status from the database
         /// (DataService.GetPlayerStatesFromDB), read once here when a capture starts.</param>
-        public static void Start(IEnumerable<Player> connections, Func<IReadOnlyList<PlayerState>> loadStates, int turn, int phase)
+        /// <param name="loadBoard">The game's board and its ID, read once here when a capture starts.
+        /// Without it (or if it fails) the seams aren't checked against the board.</param>
+        public static void Start(IEnumerable<Player> connections, Func<IReadOnlyList<PlayerState>> loadStates,
+            Func<(int Id, BoardElementCollection? Board)>? loadBoard, int turn, int phase)
         {
             if (!Active) return;
             try
@@ -69,12 +76,18 @@ namespace MRR.Devices
                         Console.WriteLine($"[phase frames] could not read robot positions: {ex.Message}; no corrections this phase");
                         states = [];
                     }
+                    (int Id, BoardElementCollection? Board) board = (0, null);
+                    try { if (loadBoard != null) board = loadBoard(); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[phase frames] could not read the board: {ex.Message}; no board check this phase");
+                    }
                     var previous = _pending;
                     _pendingKey = (turn, phase);
                     _pending = Task.Run(async () =>
                     {
                         if (previous != null) await Task.WhenAny(previous, Task.Delay(MaxWait));
-                        await RunAsync(robots, states, turn, phase);
+                        await RunAsync(robots, states, board.Id, board.Board, turn, phase);
                     });
                 }
             }
@@ -85,10 +98,23 @@ namespace MRR.Devices
         }
 
         /// <summary>Start (if not started yet) and wait for this turn and phase's capture.</summary>
-        public static void Finish(IEnumerable<Player> connections, Func<IReadOnlyList<PlayerState>> loadStates, int turn, int phase)
+        public static void Finish(IEnumerable<Player> connections, Func<IReadOnlyList<PlayerState>> loadStates,
+            Func<(int Id, BoardElementCollection? Board)>? loadBoard, int turn, int phase)
         {
-            Start(connections, loadStates, turn, phase);
+            Start(connections, loadStates, loadBoard, turn, phase);
             WaitForPending();
+        }
+
+        /// <summary>
+        /// Completes when whatever capture is running has finished, or after MaxWait; never faults. For
+        /// work that mustn't overlap the capture's nudges and shouldn't block a thread
+        /// (GameController.RecalibrateRobotImus).
+        /// </summary>
+        public static Task WhenIdle()
+        {
+            Task? pending;
+            lock (_lock) pending = _pending;
+            return pending == null || pending.IsCompleted ? Task.CompletedTask : Task.WhenAny(pending, Task.Delay(MaxWait));
         }
 
         /// <summary>Waits (at most MaxWait) for whatever capture is running.</summary>
@@ -108,26 +134,33 @@ namespace MRR.Devices
             }
         }
 
-        private static async Task RunAsync(List<Player> connections, IReadOnlyList<PlayerState> states, int turn, int phase)
+        private static async Task RunAsync(List<Player> connections, IReadOnlyList<PlayerState> states,
+            int boardId, BoardElementCollection? board, int turn, int phase)
         {
             var robots = connections.Where(p => p.isConnected && p.Connection != null).ToList();
             if (robots.Count == 0) return;
+            if (board != null) SaveBoard(boardId, board);
             var stopwatch = Stopwatch.StartNew();
-            var results = await Task.WhenAll(robots.Select(p => OneRobotAsync(p, states, turn, phase, stopwatch)));
+            var results = await Task.WhenAll(robots.Select(p => OneRobotAsync(p, states, boardId, board, turn, phase, stopwatch)));
             Console.WriteLine($"[phase frames] turn {turn} phase {phase}: {results.Count(r => r.Saved)} saved, " +
                               $"{results.Count(r => r.Nudged)} nudged, of {robots.Count}, in {stopwatch.ElapsedMilliseconds} ms");
         }
 
-        private static async Task<(bool Saved, bool Nudged)> OneRobotAsync(Player player, IReadOnlyList<PlayerState> states, int turn, int phase, Stopwatch stopwatch)
+        private static async Task<(bool Saved, bool Nudged)> OneRobotAsync(Player player, IReadOnlyList<PlayerState> states,
+            int boardId, BoardElementCollection? board, int turn, int phase, Stopwatch stopwatch)
         {
             bool saved = false, nudged = false, nudgeStopped = false;
             try
             {
                 var connection = player.Connection!;
+                // Position and status come from the database snapshot: a robot without one is
+                // treated as off the board, so it is never nudged.
+                var state = states.FirstOrDefault(s => s.ID == player.ID);
+                var view = state != null ? BoardSeams.Look(boardId, board, state.CurrentPos) : null;
                 var bytes = await connection.GetCameraImageAsync(CameraTimeoutMs, saveCopy: false);
                 if (bytes == null)
                 {
-                    Log(turn, phase, player, connection.Hostname, "", SeamAnalysis.None, null, false, null, "no frame");
+                    Log(turn, phase, player, connection.Hostname, "", SeamAnalysis.None, null, false, null, "no frame", view);
                     return (false, false);
                 }
                 var image = GridAlignmentAgent.ExtractImageBytes(bytes);
@@ -139,14 +172,12 @@ namespace MRR.Devices
                     saved = true;
                 }
 
-                var seams = SeamDetector.Analyze(image);
+                // With a belt ahead the belt reading is made (and logged) whether or not it is acted on.
+                var seams = SeamDetector.Analyze(image, belt: view?.BeltAhead == true);
                 var offset = PhaseCorrection.OffsetFor(connection.Hostname);
-                // Position and status come from the database snapshot: a robot without one is
-                // treated as off the board, so it is never nudged.
-                var state = states.FirstOrDefault(s => s.ID == player.ID);
                 bool onBoard = state?.IsOnBoard == true;
                 bool ahead = state != null && RobotAhead(state, states);
-                var plan = PhaseCorrection.PlanFor(seams, offset, ahead);
+                var plan = PhaseCorrection.PlanFor(seams, offset, ahead, view);
 
                 string action = onBoard ? "measured only" : "measured only (not on the board)";
                 if (PhaseCorrection.Enabled)
@@ -177,10 +208,10 @@ namespace MRR.Devices
                     }
                     Console.WriteLine($"[phase fix] {player.Name}: {plan.Reason} -> {action}");
                 }
-                Log(turn, phase, player, connection.Hostname, saved ? file : "", seams, offset, ahead, plan, action);
+                Log(turn, phase, player, connection.Hostname, saved ? file : "", seams, offset, ahead, plan, action, view);
 
                 if (nudgeStopped && stopwatch.Elapsed < LatestCheckStart)
-                    await CheckAfterNudgeAsync(player, connection, turn, phase, seams, offset, plan);
+                    await CheckAfterNudgeAsync(player, connection, turn, phase, seams, offset, plan, view);
             }
             catch (Exception ex)
             {
@@ -195,22 +226,32 @@ namespace MRR.Devices
         /// can't show this, because that phase's own moves come first.
         /// </summary>
         private static async Task CheckAfterNudgeAsync(Player player, RobotConnection connection, int turn, int phase,
-            SeamAnalysis before, CameraCalibration.Offset? offset, PhaseCorrection.Plan plan)
+            SeamAnalysis before, CameraCalibration.Offset? offset, PhaseCorrection.Plan plan, BoardSeams.View? view)
         {
             var bytes = await connection.GetCameraImageAsync(CheckCameraTimeoutMs, saveCopy: false);
             if (bytes == null)
             {
                 Log(turn, phase, player, connection.Hostname, "", SeamAnalysis.None, offset, false, null,
-                    $"check after nudge {plan.NudgeMm:+0;-0}/{plan.ForwardNudgeMm:+0;-0} mm: no frame");
+                    $"check after nudge {plan.NudgeMm:+0;-0}/{plan.ForwardNudgeMm:+0;-0} mm: no frame", view);
                 return;
             }
             var image = GridAlignmentAgent.ExtractImageBytes(bytes);
             var file = $"T{turn:00}_P{phase}_{Safe(player.Name)}_{Safe(connection.Hostname)}_{DateTime.Now:HHmmss_fff}_check.jpg";
             if (Enabled) await File.WriteAllBytesAsync(Path.Combine(ImageDirectory, file), image);
 
-            var after = SeamDetector.Analyze(image);
+            var after = SeamDetector.Analyze(image, belt: plan.FromBelt || view?.BeltAhead == true);
             var parts = new List<string>();
-            if (!after.Trusted) parts.Add(after.Verdict);
+            if (plan.FromBelt)
+            {
+                // A nudge from the belt reading is checked with the belt reading (plan.SideMm is already offset).
+                if (plan.SideMm is double b && after.BeltSideMm is double a)
+                {
+                    a -= offset?.SideMm ?? 0;
+                    parts.Add($"belt sideways {b:+0.0;-0.0} -> {a:+0.0;-0.0} mm, moved {a - b:+0.0;-0.0} mm (asked {plan.NudgeMm:+0;-0})");
+                }
+                else parts.Add("belt: " + (after.BeltVerdict ?? "not read"));
+            }
+            else if (!after.Trusted) parts.Add(after.Verdict);
             else
             {
                 if (plan.NudgeMm != 0 && before.SideMm is double b && after.SideMm is double a)
@@ -221,7 +262,7 @@ namespace MRR.Devices
             }
             string action = "check after nudge: " + string.Join("; ", parts);
             Console.WriteLine($"[phase fix] {player.Name}: {action}");
-            Log(turn, phase, player, connection.Hostname, Enabled ? file : "", after, offset, false, null, action);
+            Log(turn, phase, player, connection.Hostname, Enabled ? file : "", after, offset, false, null, action, view);
         }
 
         /// <summary>Another robot on the board stands in the square this robot faces.</summary>
@@ -235,11 +276,13 @@ namespace MRR.Devices
         private const string LogHeader =
             "time,turn,phase,robot_id,robot,host,frame,verdict,yaw_deg,side_mm,camera_height_mm," +
             "offset_yaw_deg,offset_side_mm,robot_ahead,nudge_mm,heading_correction_deg,plan,action," +
-            "ahead_mm,offset_ahead_mm,forward_nudge_mm";
+            "ahead_mm,offset_ahead_mm,forward_nudge_mm," +
+            "board_id,x,y,facing,sq_ahead,sq_ahead_left,sq_ahead_right,sq_ahead2,board_check," +
+            "belt_side_mm,belt_verdict,belt_centre";
         private static bool _logChecked;
 
         private static void Log(int turn, int phase, Player player, string? host, string file, SeamAnalysis seams,
-            CameraCalibration.Offset? offset, bool ahead, PhaseCorrection.Plan? plan, string action)
+            CameraCalibration.Offset? offset, bool ahead, PhaseCorrection.Plan? plan, string action, BoardSeams.View? view)
         {
             try
             {
@@ -251,7 +294,11 @@ namespace MRR.Devices
                     Q(seams.Verdict), F(seams.HasVanishingPoint ? seams.YawDeg : null, "F2"), F(seams.SideMm, "F1"),
                     F(seams.CameraHeightMm, "F1"), F(offset?.YawDeg, "F2"), F(offset?.SideMm, "F1"), ahead ? "1" : "0",
                     plan?.NudgeMm.ToString(inv) ?? "", F(plan?.HeadingCorrectionDeg, "F2"), Q(plan?.Reason ?? ""), Q(action),
-                    F(seams.AheadMm, "F1"), F(offset?.AheadMm, "F1"), plan?.ForwardNudgeMm.ToString(inv) ?? "");
+                    F(seams.AheadMm, "F1"), F(offset?.AheadMm, "F1"), plan?.ForwardNudgeMm.ToString(inv) ?? "",
+                    view?.BoardId.ToString(inv) ?? "", view?.X.ToString(inv) ?? "", view?.Y.ToString(inv) ?? "",
+                    view?.Facing.ToString() ?? "", view?.Ahead ?? "", view?.AheadLeft ?? "", view?.AheadRight ?? "",
+                    view?.Ahead2 ?? "", Q(view?.Reason ?? ""),
+                    F(seams.BeltSideMm, "F1"), seams.BeltVerdict == null ? "" : Q(seams.BeltVerdict), F(seams.BeltCentre, "F2"));
                 lock (_logLock)
                 {
                     Directory.CreateDirectory(ImageDirectory);
@@ -267,6 +314,43 @@ namespace MRR.Devices
             catch (Exception ex)
             {
                 Console.WriteLine($"[phase frames] log: {ex.Message}");
+            }
+        }
+
+        private static string? _lastBoardJson;
+
+        // The board layout, so the frames can be matched to it later: written when it differs from the
+        // last one written (a new game, a new board, or an edit). Walls are listed as the sides they stand on.
+        private static void SaveBoard(int boardId, BoardElementCollection board)
+        {
+            try
+            {
+                var json = JsonSerializer.Serialize(new
+                {
+                    boardId,
+                    cols = board.BoardCols,
+                    rows = board.BoardRows,
+                    squares = board.BoardElements.OrderBy(be => be.BoardRow).ThenBy(be => be.BoardCol).Select(be => new
+                    {
+                        x = be.BoardCol,
+                        y = be.BoardRow,
+                        type = (int)be.Type,
+                        typeName = be.Type.ToString(),
+                        rotation = (int)be.Rotation,
+                        walls = BoardSeams.WallSides(be).Select(d => d.ToString()).ToArray(),
+                    }),
+                }, new JsonSerializerOptions { WriteIndented = true });
+                lock (_logLock)
+                {
+                    if (json == _lastBoardJson) return;
+                    Directory.CreateDirectory(ImageDirectory);
+                    File.WriteAllText(Path.Combine(ImageDirectory, $"board-{boardId}-{DateTime.Now:yyyyMMdd-HHmmss}.json"), json);
+                    _lastBoardJson = json;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[phase frames] board file: {ex.Message}");
             }
         }
 

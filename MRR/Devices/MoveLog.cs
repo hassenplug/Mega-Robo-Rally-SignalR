@@ -8,6 +8,8 @@ namespace MRR.Devices
     /// change split into along the intended board direction and across it. Matched by time with the
     /// camera's end-of-phase readings in phase-log.csv, it shows which moves the remaining error comes
     /// from. Odometry does not see wheel slip, so "across" is what the wheels did, not the truth.
+    /// Kind "imu_calibrate" rows (RobotConnection.RecalibrateImuAsync) give the heading before and after an
+    /// IMU recalibration, and the heading-hold reference it dropped as target_heading.
     ///
     /// {PhaseFrames.ImageDirectory}/move-log.csv. Written in the background; never throws, never holds
     /// up a move. Movement:LogMoves, on by default.

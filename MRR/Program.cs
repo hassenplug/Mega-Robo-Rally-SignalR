@@ -49,10 +49,13 @@ MRR.Devices.PhaseFrames.ImageDirectory =
 MRR.Devices.PhaseCorrection.Enabled = app.Configuration.GetValue("GridAlignment:PhaseCorrection", true);
 MRR.Devices.PhaseCorrection.ForwardEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionForward", false);
 MRR.Devices.PhaseCorrection.UseCalibration = app.Configuration.GetValue("GridAlignment:UseCameraCalibration", false);
+MRR.Devices.PhaseCorrection.BoardCheckEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionBoardCheck", true);
+MRR.Devices.PhaseCorrection.BeltsEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionBelts", false);
 MRR.Devices.RobotConnection.CompensateDriveHeading = app.Configuration.GetValue("Movement:CompensateDriveHeading", true);
 MRR.Devices.MoveLog.Enabled = app.Configuration.GetValue("Movement:LogMoves", true);
 MRR.Devices.RobotConnection.TurnTrimRightDeg = app.Configuration.GetValue("Movement:TurnTrimRightDeg", 0.45);
 MRR.Devices.RobotConnection.TurnTrimLeftDeg = app.Configuration.GetValue("Movement:TurnTrimLeftDeg", 0.75);
+MRR.Devices.RobotConnection.RecalibrateImuEachTurn = app.Configuration.GetValue("Movement:RecalibrateImuEachTurn", true);
 MRR.Devices.PhaseCorrection.SharedForwardReferenceMm =
     app.Configuration.GetValue("GridAlignment:SharedForwardReferenceMm", 104.0);
 MRR.Devices.CameraCalibration.FilePath =
@@ -132,7 +135,7 @@ app.MapGet("/api/settings/robot-screen", (bool enabled, GameController gameContr
 
 // Correction once per phase from the end-of-phase frames (MRR.Devices.PhaseCorrection; the GM
 // menu's "Align" button). Without ?enabled it just reports the current setting.
-app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward) =>
+app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward, bool? boardCheck, bool? belts) =>
 {
     if (enabled is bool on)
     {
@@ -144,17 +147,29 @@ app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward) =>
         MRR.Devices.PhaseCorrection.ForwardEnabled = fwd;
         Console.WriteLine($"PhaseCorrection forward set to {fwd}");
     }
+    if (boardCheck is bool bc)
+    {
+        MRR.Devices.PhaseCorrection.BoardCheckEnabled = bc;
+        Console.WriteLine($"PhaseCorrection board check set to {bc}");
+    }
+    if (belts is bool bt)
+    {
+        MRR.Devices.PhaseCorrection.BeltsEnabled = bt;
+        Console.WriteLine($"PhaseCorrection belts set to {bt}");
+    }
     return Results.Ok(new
     {
         phaseCorrection = MRR.Devices.PhaseCorrection.Enabled,
         forward = MRR.Devices.PhaseCorrection.ForwardEnabled,
+        boardCheck = MRR.Devices.PhaseCorrection.BoardCheckEnabled,
+        belts = MRR.Devices.PhaseCorrection.BeltsEnabled,
         capturePhaseFrames = MRR.Devices.PhaseFrames.Enabled,
     });
 });
 
 // Game moves: drive-heading compensation and the per-move log (MRR.Devices.RobotConnection,
 // MRR.Devices.MoveLog). Without parameters it just reports the current settings.
-app.MapGet("/api/settings/movement", (bool? compensate, bool? log, double? trimRight, double? trimLeft) =>
+app.MapGet("/api/settings/movement", (bool? compensate, bool? log, double? trimRight, double? trimLeft, bool? recalibrateImu) =>
 {
     // A turn trim is a fraction of a degree; anything past 3 is a typo that would leave turns visibly short.
     if (trimRight is double r && Math.Abs(r) > 3 || trimLeft is double lt && Math.Abs(lt) > 3)
@@ -179,12 +194,18 @@ app.MapGet("/api/settings/movement", (bool? compensate, bool? log, double? trimR
         MRR.Devices.MoveLog.Enabled = l;
         Console.WriteLine($"LogMoves set to {l}");
     }
+    if (recalibrateImu is bool ri)
+    {
+        MRR.Devices.RobotConnection.RecalibrateImuEachTurn = ri;
+        Console.WriteLine($"RecalibrateImuEachTurn set to {ri}");
+    }
     return Results.Ok(new
     {
         compensateDriveHeading = MRR.Devices.RobotConnection.CompensateDriveHeading,
         logMoves = MRR.Devices.MoveLog.Enabled,
         turnTrimRightDeg = MRR.Devices.RobotConnection.TurnTrimRightDeg,
         turnTrimLeftDeg = MRR.Devices.RobotConnection.TurnTrimLeftDeg,
+        recalibrateImuEachTurn = MRR.Devices.RobotConnection.RecalibrateImuEachTurn,
     });
 });
 

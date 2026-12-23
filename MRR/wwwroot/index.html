@@ -27,6 +27,21 @@ a:visited {
 	color: #000000;
 }
 
+/* Show My Deck's scrolling panel (fitProgramScroll() in js/loadrobots.js): where the scrollbar
+   takes up width (desktop browsers; phones overlay it), make room for it so the cards don't
+   scroll sideways. */
+#programScroll.limited {
+    scrollbar-gutter: stable;
+    /* A swipe inside the deck scrolls only the deck, never the page behind it. */
+    overscroll-behavior-y: contain;
+}
+/* While Show My Deck is up, a downward swipe at the top of the page must not trigger the
+   phone browser's pull-to-refresh (it reloaded the page instead of scrolling the deck back
+   up). Set by fitProgramScroll(). */
+html.deckView, html.deckView body {
+    overscroll-behavior-y: none;
+}
+
 
 </style>
 
@@ -110,6 +125,11 @@ a:visited {
 </table>
 
 <template id="showProgramTemplate">
+    <!-- The whole panel scrolls as one: in the menu's "Show My Deck" view fitProgramScroll()
+         in js/loadrobots.js holds it to the height it has without the deck, so the deck rows
+         don't stretch the player list; the program cards, dealt hand and deck scroll together.
+         No limit in the other views. -->
+    <div id="programScroll" style="overflow-y:auto;">
     <table bgcolor="e0e0e0" width="100%">
         <tr id="messagetable" style="display: none;">
             <td colspan="5">
@@ -169,20 +189,24 @@ a:visited {
             <td colspan="5" align="left">Shut Down can only be chosen while programming.</td>
         </tr>
     </tbody>
-    <!-- The menu's "Show My Deck" view: under the program cards above, the card/Spam count,
-         deck, discard pile and last hand. Its own <tbody> so the cards share the 5 columns
-         above. Filled by renderDeckView() in js/loadrobots.js. -->
-    <tbody id="deckBody" style="display: none;"></tbody>
     <tbody>
-        <!-- Bottom of the area, whichever view is showing, while shut down is selected. Kept
-             as short as the button can be: the global .button class sets height:30px, so
-             height/padding/font-size are all overridden here. -->
+        <!-- Under the cards, whichever view is showing, while shut down is selected (only Show
+             My Deck's rows come after it). Kept as short as the button can be: the global
+             .button class sets height:30px, so height/padding/font-size are all overridden
+             here. -->
         <tr id="shutDownRow" style="display: none;">
             <td colspan="5" align="center">
                 <button id="shutDownCancelBtn" class="button" style="width:auto; height:auto; margin:0; padding:0 10px; font-size:11px; line-height:1.2; background-color:#ffff00; color:#000000;" onclick="toggleShutDown();">Shutting Down &mdash; Cancel</button>
             </td>
         </tr>
+    </tbody>
+    <!-- The menu's "Show My Deck" view: under the program cards above, the card/Spam count,
+         deck, discard pile and last hand. Its own <tbody> so the cards share the 5 columns
+         above; last, so the Shutting Down bar stays up by the program cards. Filled by
+         renderDeckView() in js/loadrobots.js. -->
+    <tbody id="deckBody" style="display: none;"></tbody>
     </table>
+    </div>
 </template>
 
 </body>

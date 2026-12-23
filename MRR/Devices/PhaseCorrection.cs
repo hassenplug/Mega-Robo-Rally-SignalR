@@ -34,6 +34,22 @@ namespace MRR.Devices
         public static bool UseCalibration { get; set; }
 
         /// <summary>
+        /// Act only on seams the board says can be read (BoardSeams; GridAlignment:PhaseCorrectionBoardCheck,
+        /// /api/settings/phase-correction?boardCheck=). On by default since 2026-12-12. With it off, the
+        /// board's verdict is still logged, just not acted on.
+        /// </summary>
+        public static bool BoardCheckEnabled { get; set; } = true;
+
+        /// <summary>
+        /// When the board puts a belt in the square ahead, nudge sideways from the belt reading
+        /// (SeamAnalysis.BeltSideMm) instead of leaving the robot alone (GridAlignment:PhaseCorrectionBelts,
+        /// /api/settings/phase-correction?belts=). Needs the board check. Heading and forward are not used
+        /// there. Built 2026-12-20 from the offline belt prototype; off unless the setting turns it on. When
+        /// off, the belt reading is still logged.
+        /// </summary>
+        public static bool BeltsEnabled { get; set; }
+
+        /// <summary>
         /// The offset every robot uses without calibration: no heading or sideways offset, and the shared
         /// forward reference: the cross-seam distance of a centered robot, AheadMm (GridAlignment:
         /// SharedForwardReferenceMm). 104 mm is the median of the 2026-12-07 game's 181 trusted readings
@@ -69,9 +85,10 @@ namespace MRR.Devices
         /// 0 = none. HeadingCorrectionDeg: clockwise degrees to add to the robot's current heading for its
         /// heading-hold reference, null = leave it. SideMm / ForwardMm / YawDeg: the reading after the
         /// camera offset (ForwardMm positive = further back than when calibrated), null when not used.
+        /// FromBelt: SideMm is the belt reading.
         /// </summary>
         public record Plan(int NudgeMm, int ForwardNudgeMm, double? HeadingCorrectionDeg,
-            double? SideMm, double? ForwardMm, double? YawDeg, string Reason)
+            double? SideMm, double? ForwardMm, double? YawDeg, string Reason, bool FromBelt = false)
         {
             public bool IsNone => NudgeMm == 0 && ForwardNudgeMm == 0 && HeadingCorrectionDeg == null;
         }
@@ -81,9 +98,17 @@ namespace MRR.Devices
         /// <param name="robotAhead">Another robot stands in the square the robot faces: its outline
         /// sits right where the seams are, and the one wrong reading found in a by-eye check of 24
         /// came from exactly that.</param>
-        public static Plan PlanFor(SeamAnalysis seams, CameraCalibration.Offset? offset, bool robotAhead)
+        /// <param name="board">What the board says about the seams in view, or null for no board
+        /// check. Side seams that can't be read rule out everything (heading, sideways, and the
+        /// camera height forward uses); a far seam that can't be read rules out forward. A belt ahead,
+        /// with BeltsEnabled, uses the belt reading for sideways only, readable side seams or not.</param>
+        public static Plan PlanFor(SeamAnalysis seams, CameraCalibration.Offset? offset, bool robotAhead,
+            BoardSeams.View? board = null)
         {
             if (robotAhead) return new Plan(0, 0, null, null, null, null, "another robot directly ahead");
+            bool checkBoard = board != null && BoardCheckEnabled;
+            if (checkBoard && board!.BeltAhead && BeltsEnabled) return BeltPlan(seams, offset);
+            if (checkBoard && !board!.SideSeams) return new Plan(0, 0, null, null, null, null, "board: " + board.Reason);
             if (!seams.Trusted) return new Plan(0, 0, null, null, null, null, seams.Verdict);
 
             double yaw = seams.YawDeg - (offset?.YawDeg ?? 0);
@@ -97,13 +122,26 @@ namespace MRR.Devices
             // Forward needs the robot's own centered distance from a calibration made since 2026-12-06.
             double? forward = seams.AheadMm is double z && offset?.AheadMm is double z0 ? z - z0 : null;
             int forwardNudge = 0;
-            if (forward is double fwd && !ForwardEnabled) notes.Add($"forward {fwd:+0.0;-0.0} mm (measured only)");
+            if (forward is double fb && checkBoard && !board!.CrossSeam) notes.Add($"forward {fb:+0.0;-0.0} mm not used (board: {board.Reason})");
+            else if (forward is double fwd && !ForwardEnabled) notes.Add($"forward {fwd:+0.0;-0.0} mm (measured only)");
             else if (forward is double fwd2) forwardNudge = Correction(fwd2, $"forward {fwd2:+0.0;-0.0} mm", "forward", "back", notes);
             else notes.Add(offset?.AheadMm == null ? "forward not used (no forward calibration)" : "forward not used (no cross seam)");
 
             double? heading = offset != null ? yaw : null;
             notes.Add(offset != null ? $"heading reference set {yaw:+0.0;-0.0}°" : "heading not used (camera not calibrated)");
             return new Plan(nudge, forwardNudge, heading, side, forward, yaw, string.Join("; ", notes));
+        }
+
+        // A belt in the square ahead: sideways from the belt reading, nothing else. Its seams are told from the
+        // belt print by the floor beside them, which says nothing about the heading or the far seam.
+        private static Plan BeltPlan(SeamAnalysis seams, CameraCalibration.Offset? offset)
+        {
+            if (seams.BeltSideMm is not double belt)
+                return new Plan(0, 0, null, null, null, null, "belt: " + (seams.BeltVerdict ?? "not read"), FromBelt: true);
+            double side = belt - (offset?.SideMm ?? 0);
+            var notes = new List<string>();
+            int nudge = Correction(-side, $"belt {seams.BeltVerdict}: sideways {side:+0.0;-0.0} mm", "right", "left", notes);
+            return new Plan(nudge, 0, null, side, null, null, string.Join("; ", notes), FromBelt: true);
         }
 
         // A drive of NudgeGain x `error` (positive = toward `plus`) when it is ThresholdMm-MaxReadingMm; otherwise none.

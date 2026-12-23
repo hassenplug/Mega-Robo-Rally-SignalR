@@ -403,6 +403,7 @@ namespace MRR.Controller
                         case 3: // Verify Position
                             ScreenUiLoadHand(3);
                             SetAllRobotLights(true, skipComputers: true);
+                            RecalibrateRobotImus();
                             SetGameState(4);
                             ProgramComputerPlayers(); // before case 4's gate, so it never waits on a computer
                             break;
@@ -628,6 +629,24 @@ namespace MRR.Controller
                     }
                 });
             }
+        }
+
+        /// <summary>
+        /// Re-runs every connected robot's IMU calibration as programming starts, while the robots stand
+        /// still (RobotConnection.RecalibrateImuAsync; Movement:RecalibrateImuEachTurn). Runs in the
+        /// background: nobody waits for it, and a robot's next game move waits for its own.
+        ///
+        /// It starts once the last phase's picture round has finished (started as the turn's commands ran
+        /// out, so it is already pending here). Before 2026-12-19 it started at once, and 21 of 108
+        /// robots were skipped because that round was still nudging them.
+        /// </summary>
+        private void RecalibrateRobotImus()
+        {
+            if (!MRR.Devices.RobotConnection.RecalibrateImuEachTurn) return;
+            var afterPictures = MRR.Devices.PhaseFrames.WhenIdle();
+            foreach (var player in AllPlayers)
+                if (player.isConnected && player.Connection is { } connection)
+                    _ = connection.RecalibrateImuAsync(afterPictures);
         }
 
         /// <summary>

@@ -121,6 +121,96 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
 - Turns: end error |p90| 1.3-1.5° for 90° turns, 2.3° for 180°; IMU heading at moves median 0.77°, p90 2.8°.
 - Suggested next: only correct from the camera when the board says the squares involved are plain (no belt, pit or other printed tile) — the robot's own square for sideways, the square ahead for forward.
 - **Plan written 2026-12-11: [BOARD_AWARE_ALIGNMENT_DESIGN.md](BOARD_AWARE_ALIGNMENT_DESIGN.md)** — predict the view of the square ahead from the board and fit to it; the gate above is its step 2.
+- **Steps 1 and 2 of that plan built 2026-12-12 (not deployed, 306 tests pass):** board position and squares ahead in `phase-log.csv`, `board-{id}-{time}.json`, and the board check (`BoardSeams`) on by default. Next game: does `board_check` match the pictures, how many corrections it holds back, and whether the wrong forward nudges on belts stop. Details in the plan's step 1 and 2 sections.
+- **Played 2026-12-12 (board 15):** positions check out against the pictures. The board check matches what the detector can read (trusted 72% where it says readable, 28% where not). Nudges dropped from 110 to 27, all landed. Sideways median 6.6 mm (5.2), over 20 mm halved. A server crash (`GetStatusAsync` socket reset, older code) restarted the game once. See the plan's "First game with steps 1-2".
+- **Played again 2026-12-12 afternoon (crash fix deployed 11:35):**
+  - Movement was the same as in the morning: sideways median 6.4 mm, forward 5.1 mm, 20 of 21 checked nudges landed. No crash.
+  - There were 10 robot drops: AIM-12598D18 for 6, then swapped between seats.
+  - The 10-20° heading re-anchors were the IMU moving, not the robot (the camera read the robot square after 19 of 20).
+  - See the plan's "Second game with steps 1-2". (An earlier note here said AIM-1A5E7918 needed a camera calibration. It doesn't: per-robot calibration has been off since 2026-12-07.)
+- **Played 2026-12-12 evening on board 16 "Simple Race Track" (64 plain squares, same code):**
+  - The camera was trusted on 47% of frames (79% where the board says readable).
+  - There were 96 nudges, and all 84 checks landed. Sideways median 4.4 mm, the best yet. No drops.
+  - Two problems are left:
+    - 20-30 mm sideways offsets that are real (by eye) but over the 20 mm cap.
+    - Robots sitting 2-3° crooked. The IMU heading creeps while the robot stands still (up to 1.1°/min tonight), and the camera's correction waits for the next turn.
+  - In the morning game the creep dropped from up to 1.1°/min to about 0.1 after the 10:39 restart re-ran `imu_calibrate`.
+  - See the plan's "Evening game: board 16".
+- **Played 2026-12-14 on board 16 (same code): best game so far.**
+  - Sideways median 3.3 mm, p90 10.5, 2 readings over 20 mm. Camera heading median 0.62°. Turns p90 1.4°.
+  - All 67 checked nudges landed. No drops.
+  - IMU creep was lower than Saturday on 5 of 6 robots. AIM-1AA57518 still crept +0.75°/min.
+  - On each board, the session with less creep had a straighter heading and fewer big sideways errors.
+  - See the plan's "Game 2026-12-14".
+- **IMU recalibration each turn built 2026-12-14, played 2026-12-19 (board 16): it works.**
+  - `imu_calibrate` runs as programming starts, then the heading reference is dropped (as at connect).
+  - Moves and turns wait for it. Setting `Movement:RecalibrateImuEachTurn`.
+  - `game_review.py` now prints the IMU creep per robot.
+  - 87 recalibrations, 21 skipped because the last phase's picture round was still nudging. Creep 0.00-0.01°/min on
+    all six robots.
+  - Camera heading median 0.46°, p90 1.35. Sideways median 3.5 mm, p90 9.1, none over 20 mm.
+  - All 48 checked sideways nudges landed. 4 forward nudges went the wrong way: with a belt in the square beyond,
+    the detector took the belt print as the cross seam. One looked fine because its check read the same wrong line.
+  - The board check blocked 42 good readings beside walls.
+  - See the plan's "Game 2026-12-19".
+- **Built 2026-12-19 after that game (not deployed, not played):**
+  - The recalibration waits for the last phase's picture round (`PhaseFrames.WhenIdle`).
+  - Walls no longer block side seams; a wall on the far seam still blocks forward.
+  - The cross seam ignores printed lines more than 6 mm past the strong line nearest the camera.
+  - Next game: no "IMU recalibration skipped" lines, no forward check that moves the wrong way, and readings
+    beside walls acted on. See the plan's "Built 2026-12-19".
+- **Played 2026-12-20 on board 16, still with the 12-19 code (the changes above weren't deployed).**
+  - Creep ~0 again. 27 recalibrations skipped. One more wrong-way forward nudge (T02 P1 Smashbot), which the
+    new detector reads right.
+  - Trust 31%, but 77% on readable squares, the same as 12-19: the route ran beside more belts and pits.
+  - Camera heading 0.70 / 1.81°, with every robot leaning clockwise (cause unknown).
+  - ~~**Drive compensation looks harmful.**~~ *Wrong (a sign error), see the evening game below.* The sideways
+    drift between pictures follows `compensation_deg` (slope 0.92, 281 sequences over 4 games). Across turns, the
+    camera sees only 0.26x the IMU's heading-error change. The IMU's heading error is mostly not real.
+  - `Movement:CompensateDriveHeading` set to `false` in `MRR/appsettings.json` (2026-12-20). See the plan's
+    "Game 2026-12-20".
+- **Played 2026-12-20 evening on board 16: the 12-19 changes deployed, drive compensation off.**
+  - Recalibrations 97, skipped 5 (was 21-27). 27 readings beside walls were acted on, and their nudges landed. No
+    wrong-way forward nudges: 40/40 sideways and 36/36 forward checks landed.
+  - On frames the correction acts on: sideways 3.7 / 10.8 mm (median / p90), forward 2.5 / 8.0, as good as or
+    better than before. The overall sideways numbers rose (4.3 / 13.7, 6 over 20 mm), from frames beside belts
+    and pits that the board check blocks.
+  - Compensation off made no measurable difference. The 12-20 "harmful" finding had the aiming direction's sign
+    reversed. The robots drift the way the camera says they point, 1.3-2.1x that heading's prediction.
+  - The IMU's turn-end error is partly real: the camera sees a third to two thirds of it.
+  - 41% of frames fail the camera-height check, yet the height is 46 mm on every robot (sd 1.2). Next: read
+    sideways from one seam with the height fixed, offline first. See the plan's "Game 2026-12-20 evening".
+- **One-seam test, 2026-12-20 (offline, 3,885 frames from 7 games; `tools/movement_review/oneseam/`, `one_seam.py`).**
+  - With the height fixed, one seam agrees with the two-seam reading within 1.3 mm at p90 on trusted frames.
+  - It is unsafe on rejected frames: the seam it would take is often print inside the column.
+  - A fixed-height pair search is safe on plain, flag, start and reboot squares ahead. It would add about 8
+    readings a game.
+  - 57% of pictures face a belt, where the pairs are ambiguous: that is the limit. Nothing built into the game.
+    See the plan's "One-seam test".
+- **Belt prototype, 2026-12-20 (offline, same frames; `tools/movement_review/belt_proto.py`).**
+  - How it reads: it keeps only the lines with light margins on both sides (seams, not belt print), with the
+    height fixed.
+  - Guard: the middle of the column it reads must be dark (a belt's black band).
+  - Reads 950 of 2,007 belt-ahead pictures (47%; 85% of straight belts along the view, 44% of turns and merges).
+    The game acts on 10 of them today.
+  - An independent fit of the belt print's profile agrees within 1.6 mm at p90 (420 frames).
+  - Big sideways jumps between belt pictures are real movement: the fit sees them too.
+  - Found by the guard: 2 of the game's 244 sideways nudges (12-12) centred a robot in the column next to its
+    board square.
+  - Nudges on belts are untested, because none have been made. See the plan's "Belt prototype".
+- **Belt reading built into the game, 2026-12-20, not yet played.**
+  - `SeamDetector.Analyze(image, belt: true)` runs whenever a belt is in the square ahead, and is logged
+    (new `phase-log.csv` columns, so the log starts a new file).
+  - With `GridAlignment:PhaseCorrectionBelts` (true in appsettings.json), the robot is nudged sideways from
+    it; heading and forward are not used there.
+  - Matches the prototype on 3,878 of 3,885 frames. Costs about 25 ms a frame.
+  - Next game: review the "belt side checks" (`game_review.py`). See the plan's "Belt reading in the game".
+- **Played 2026-12-22 (board 17, 23 turns): the belt reading works.**
+  - 60 belt nudges; 51 of 56 checks within ±30% of what was asked; none the wrong way; median 0.8 mm left over.
+  - Belt readings: p90 10.3 mm, against ~15 with nothing correcting them.
+  - Trusted sideways: median 2.9 mm, p90 11.0.
+  - About 8 nudges a turn, and the capture still fits: max 4.1 s of 7.
+  - The guard rejected 2 pictures, both false alarms on turn tiles. See the plan's "Game 2026-12-22".
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
 
 **Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.

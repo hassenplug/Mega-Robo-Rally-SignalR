@@ -399,6 +399,10 @@ namespace MRR.Devices
         /// <summary>
         /// Polls ws_status for a single snapshot and returns the parsed RobotStatus.
         /// Thread-safe: shares the status socket semaphore with ListenStatusAsync.
+        /// Never throws: a socket that drops during the poll gives an empty RobotStatus, the same as
+        /// one already closed, and marks the robot disconnected (as SendCommandAsync does). Callers
+        /// run on the command thread, where an exception ended the whole server (2026-12-12 10:38,
+        /// robot 4 reset while its touchscreen was polled during a "Run Phase" prompt).
         /// </summary>
         public async Task<RobotStatus> GetStatusAsync()
         {
@@ -422,6 +426,18 @@ namespace MRR.Devices
                 //Console.WriteLine($"[{RobotID}] status: {json}");
                 var status = JsonSerializer.Deserialize<RobotStatus>(json) ?? new RobotStatus();
                 return status;
+            }
+            catch (JsonException ex)
+            {
+                // A garbled reply, not a lost robot: skip this one poll.
+                Console.WriteLine($"[{RobotID}] GetStatusAsync: unreadable status ({ex.Message})");
+                return new RobotStatus();
+            }
+            catch (Exception ex)
+            {
+                IsConnected = false;
+                Console.WriteLine($"[{RobotID}] GetStatusAsync failed: {ex.Message}");
+                return new RobotStatus();
             }
             finally
             {
@@ -542,6 +558,7 @@ namespace MRR.Devices
             // 75 mm is sent per square while a square (3" tile) is 76.2 mm, and that is right: in the
             // 2026-12-07 evening game robots went ~76.6 mm per square by the camera (76.9 by odometry).
             const int mmShortMove = 75;
+            await _imuCalibration;
             double nominal = RotationFunctions.Degrees(angle);
 
             // Direction: aim the drive against the body's heading error, so the robot travels along the
@@ -566,7 +583,10 @@ namespace MRR.Devices
 
         /// <summary>
         /// Drive-heading compensation on game moves (MovePlanner.DriveAngle): Movement:CompensateDriveHeading,
-        /// GET /api/settings/movement. On by default since 2026-12-07.
+        /// GET /api/settings/movement. On by default since 2026-12-07. Off in appsettings.json since 2026-12-20:
+        /// played both ways, it made no measurable difference to sideways drift, and the IMU heading error it
+        /// aims against is only partly real (BOARD_AWARE_ALIGNMENT_DESIGN.md, "Game 2026-12-20 evening").
+        /// The code default stays on until a bench test settles it.
         /// </summary>
         public static bool CompensateDriveHeading { get; set; } = true;
 
@@ -577,6 +597,7 @@ namespace MRR.Devices
         /// </summary>
         public async Task<bool> SetHeadingFromBoardAsync(double clockwiseCorrectionDeg)
         {
+            await _imuCalibrating;
             var now = await GetStatusAsync();
             if (now.Robot.Battery <= 0) return false;   // the empty status: no socket
             _targetHeading = MovePlanner.NormalizeHeading(now.Robot.Heading + clockwiseCorrectionDeg);
@@ -591,6 +612,7 @@ namespace MRR.Devices
         public async Task<bool> NudgeAsync(int mm, bool sideways, int speed, TimeSpan timeout)
         {
             if (mm == 0) return true;   // drive_for with distance 0 drives without stopping
+            await _imuCalibrating;
             int angle = sideways ? (mm > 0 ? 90 : 270) : (mm > 0 ? 0 : 180);
             await MoveAsync(Math.Abs(mm), angle, 0, speed);
             var deadline = DateTime.UtcNow + timeout;
@@ -609,7 +631,8 @@ namespace MRR.Devices
         // heading (this + the turn), so a turn's overshoot is taken out of the next one instead of
         // adding up: measured on the board, heading stayed within ~2 degrees over many turns, against
         // ~0.75 degrees of overshoot gained per turn before. A new connection starts at null because
-        // ConnectAsync re-calibrates the IMU. The math is MovePlanner.PlanTurn (MRR.Contracts); a gap over
+        // ConnectAsync re-calibrates the IMU; RecalibrateImuAsync, at the start of each turn's programming,
+        // sets it back to null for the same reason. The math is MovePlanner.PlanTurn (MRR.Contracts); a gap over
         // MovePlanner.MaxHeadingCorrection means the robot was moved by hand, and re-anchors instead.
         private double? _targetHeading;
 
@@ -620,8 +643,92 @@ namespace MRR.Devices
         public static double TurnTrimRightDeg { get; set; } = 0.45;
         public static double TurnTrimLeftDeg { get; set; } = 0.75;
 
+        /// <summary>
+        /// Re-run imu_calibrate as each turn's programming starts, while the robots stand still
+        /// (GameController, state 3 -> 4). Movement:RecalibrateImuEachTurn,
+        /// /api/settings/movement?recalibrateImu=. On by default since 2026-12-14.
+        ///
+        /// Why: the IMU heading of a robot standing still crept by up to 1.1 degrees a minute after the
+        /// calibration at connect (2026-12-12 evening). The heading hold turned the robot to follow the
+        /// creep, and the camera then read robots 2-3 degrees off. In the 2026-12-12 morning game the creep
+        /// fell to about 0.1 degrees a minute once the 10:39 restart re-ran the calibration with the robots
+        /// on the board. See BOARD_AWARE_ALIGNMENT_DESIGN.md, "Evening game: board 16".
+        /// </summary>
+        public static bool RecalibrateImuEachTurn { get; set; } = true;
+
+        // How long the IMU needs after imu_calibrate is not documented. MRR.Tools.MoveTest assumes 2 s;
+        // the log line below shows the heading at the ack and after this wait, to check it.
+        private const int ImuCalibrationWaitMs = 2000;
+
+        // The recalibration in progress or waiting to start, if any. Game moves and turns wait for it: none
+        // starts while the IMU calibrates, or reads the heading before it restarts.
+        private volatile Task _imuCalibration = Task.CompletedTask;
+
+        // Only the calibration itself (from imu_calibrate to the end of the wait). Nudges and the camera's
+        // heading reference wait for this one instead: a recalibration still waiting for the phase picture
+        // round must not hold up that round's own nudges, or each would wait for the other.
+        private volatile Task _imuCalibrating = Task.CompletedTask;
+
+        /// <summary>
+        /// Re-runs imu_calibrate (the robot must stand still), then drops the heading-hold reference, as a
+        /// new connection does: the heading restarts, so the old reference means nothing. The robot's first
+        /// turn re-anchors, and the camera sets the reference again at its next trusted phase picture.
+        ///
+        /// Skipped if the robot is moving or there is no status. Logged as an "imu_calibrate" row in
+        /// move-log.csv (heading before, and after the wait; target = the reference dropped). Never throws.
+        /// A call while one is running or waiting returns that one.
+        /// </summary>
+        /// <param name="after">Start only once this completes (GameController passes
+        /// PhaseFrames.WhenIdle: the last phase's pictures and nudges). Game moves and turns wait from now.</param>
+        public Task RecalibrateImuAsync(Task? after = null)
+        {
+            if (!_imuCalibration.IsCompleted) return _imuCalibration;
+            return _imuCalibration = RunImuCalibrationAsync(after ?? Task.CompletedTask);
+        }
+
+        private async Task RunImuCalibrationAsync(Task after)
+        {
+            var calibrated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            try
+            {
+                await after;
+                var pre = await GetStatusAsync();
+                if (pre.Robot.Battery <= 0) return;   // the empty status: no socket
+                if (pre.Robot.isMoving)
+                {
+                    Console.WriteLine($"[{RobotID}] IMU recalibration skipped: the robot is moving");
+                    return;
+                }
+
+                _imuCalibrating = calibrated.Task;
+                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                await SendCommandAsync(new { cmd_id = "imu_calibrate" });
+                long ackMs = stopwatch.ElapsedMilliseconds;
+                var acked = await GetStatusAsync();
+                await Task.Delay(ImuCalibrationWaitMs);
+                var post = await GetStatusAsync();
+
+                double? dropped = _targetHeading;
+                _targetHeading = null;
+                Console.WriteLine($"[{RobotID}] IMU recalibrated: heading {pre.Robot.Heading:F2} before, " +
+                    $"{acked.Robot.Heading:F2} at the ack ({ackMs} ms), {post.Robot.Heading:F2} after {ImuCalibrationWaitMs} ms");
+                if (post.Robot.Battery > 0)
+                    MoveLog.Write(new MoveLog.Entry(DateTime.Now, RobotID, Hostname, "imu_calibrate", 0, 0, 0, 0,
+                        dropped, pre, post, stopwatch.ElapsedMilliseconds));
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[{RobotID}] IMU recalibration failed: {ex.Message}");
+            }
+            finally
+            {
+                calibrated.TrySetResult();
+            }
+        }
+
         public async Task TurnAndWaitAsync(int direction)
         {
+            await _imuCalibration;
             double nominal = direction * 90;
             double angle = nominal;
 

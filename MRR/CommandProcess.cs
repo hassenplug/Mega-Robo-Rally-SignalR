@@ -143,7 +143,7 @@ namespace MRR
             {
                 // The turn's commands have run out: the end of its last phase. Captured in the
                 // background while the players program; the next turn waits for it (above).
-                PhaseFrames.Start(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, _dataService.Turn, _lastPhase);
+                PhaseFrames.Start(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, CurrentBoard, _dataService.Turn, _lastPhase);
                 _lastPhase = 0;
             }
             return false;
@@ -151,6 +151,13 @@ namespace MRR
 
         /// <summary>Phase of the last PhaseStart run, for the end-of-turn PhaseFrames capture.</summary>
         private int _lastPhase;
+
+        // The game's board, for the phase frames' board check (PhaseFrames.Start). The same load the
+        // turn planner uses (DataService.Commands), so the check sees the board the moves were planned on.
+        // BoardID 0 is the editor's template, never a game board (and what BoardID reads after a
+        // restart until something reloads it): no board check then.
+        private (int Id, BoardElementCollection? Board) CurrentBoard() =>
+            _dataService.BoardID > 0 ? (_dataService.BoardID, _dataService.BoardLoadFromDB(_dataService.BoardID)) : (0, null);
 
         /// <summary>
         /// Retires whatever never ran, so the turn cannot resume on the next pass or after a
@@ -459,7 +466,7 @@ namespace MRR
                     {
                         _lastPhase = onecommand.Phase;
                         if (onecommand.Phase > 1)
-                            PhaseFrames.Finish(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, onecommand.Turn, onecommand.Phase - 1);
+                            PhaseFrames.Finish(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, CurrentBoard, onecommand.Turn, onecommand.Phase - 1);
                     }
                     // Fire-and-forget LED/sound effect; Play() returns immediately and ignores
                     // commands with no effect or a robot that isn't connected.
@@ -477,7 +484,7 @@ namespace MRR
                         // and the player doesn't wait for them. PhaseStart waits for the result.
                         if (onecommand.Phase > 1 && _commandList.Any(c => c.CommandType == SquareAction.PhaseStart
                                 && c.Phase == onecommand.Phase && c.StatusID == 1))
-                            PhaseFrames.Start(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, onecommand.Turn, onecommand.Phase - 1);
+                            PhaseFrames.Start(_dataService.AllPlayers, _dataService.GetPlayerStatesFromDB, CurrentBoard, onecommand.Turn, onecommand.Phase - 1);
 
                         LogCommand(onecommand, "User Input       ");
 

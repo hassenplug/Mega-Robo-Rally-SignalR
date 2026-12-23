@@ -1,10 +1,11 @@
 """Movement review of games from the phase and move logs.
 Usage: python3 game_review.py LABEL=FROM..TO [LABEL=FROM..TO ...]   (times as in the logs, e.g. 2026-12-11 20:30)
-Logs: /home/mrr/images/phase/{phase,move}-log.csv. Forward reference 104 mm."""
-import csv, re, sys, statistics as st
-from collections import defaultdict
+Logs: /home/mrr/images/phase/{phase,move}-log.csv, plus the phase-log-until-*.csv files kept when the
+log's columns change. Forward reference 104 mm."""
+import csv, glob, re, sys, statistics as st
+from collections import defaultdict, Counter
 from datetime import datetime as D
-P=list(csv.DictReader(open('/home/mrr/images/phase/phase-log.csv')))
+P=[r for f in sorted(glob.glob('/home/mrr/images/phase/phase-log*.csv')) for r in csv.DictReader(open(f))]
 M=list(csv.DictReader(open('/home/mrr/images/phase/move-log.csv')))
 def pct(v,p): v=sorted(v); return v[min(len(v)-1,int(p*len(v)))] if v else float('nan')
 def med(v): return st.median(v) if v else float('nan')
@@ -21,9 +22,13 @@ for arg in sys.argv[1:]:
     print('  side median %.1f p90 %.1f under8 %.0f%% over20 %d (%.1f%%)'%(med(side),pct(side,.9),100*sum(s<8 for s in side)/len(side),sum(s>20 for s in side),100*sum(s>20 for s in side)/len(side)))
     print('  cam yaw median %.2f p90 %.2f'%(med(yaw),pct(yaw,.9)))
     print('  fwd readings %d err median %.1f p90 %.1f under8 %.0f%% over20 %d; >140: %d'%(len(fa),med(fe),pct(fe,.9),100*sum(e<8 for e in fe)/max(1,len(fe)),sum(e>20 for e in fe),sum(x>140 for x in fa)))
+    bc=Counter(re.sub(r' \(.*','',r['board_check']) for r in R if r.get('board_check'))
+    if bc: print('  board check: '+', '.join(f'{k} {v}' for k,v in bc.most_common()))
     acts=[r['action'] for r in R]
     print('  nudges sideways %d forward/back %d; robot ahead %d'%(sum('nudged sideways' in a for a in acts),sum('nudged forward' in a or 'nudged back' in a for a in acts),sum(r['robot_ahead']=='1' for r in R)))
-    for kind,pat,ref in [('side',r'sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('fwd',r'ahead ([\d.]+) -> ([\d.]+) mm, moved forward ([-+\d.]+) mm \(asked ([-+\d]+)\)',104)]:
+    bt=[r for r in R if r.get('belt_verdict')]   # belt ahead (since 2026-12-20): the belt reading, acted on or not
+    if bt: print('  belt ahead %d: read %d, nudged sideways %d; %s'%(len(bt),sum(bool(r['belt_side_mm']) for r in bt),sum(r['plan'].startswith('belt') and 'nudged sideways' in r['action'] for r in bt),', '.join(f'{k} {v}' for k,v in Counter(re.sub(r' \(.*','',r['belt_verdict']) for r in bt).most_common())))
+    for kind,pat,ref in [('side',r'(?<!belt )sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('belt side',r'belt sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('fwd',r'ahead ([\d.]+) -> ([\d.]+) mm, moved forward ([-+\d.]+) mm \(asked ([-+\d]+)\)',104)]:
         rat=[];left=[];bad=0
         for r in C:
             m=re.search(pat,r['action'])
@@ -43,6 +48,17 @@ for arg in sys.argv[1:]:
     mv=[m for m in MM if m['kind']=='move' and m['target_heading']]
     he=[abs(wrap(float(m['heading_before'])-float(m['target_heading']))) for m in mv]; he=[x for x in he if x<10]
     print('  IMU heading err at moves median %.2f p90 %.2f'%(med(he),pct(he,.9)))
+    # IMU creep while standing still: heading change over 1-10 minute gaps between a robot's logged rows
+    # (moves, turns, imu_calibrate), jumps over 5 degrees left out; median per robot, deg/min.
+    creep=defaultdict(list); prev={}
+    for m in sorted(MM,key=lambda m:(m['robot_id'],m['time'])):
+        p=prev.get(m['robot_id']); prev[m['robot_id']]=m
+        if not p or p['host']!=m['host'] or not p['heading_after'] or not m['heading_before']: continue
+        dt=(D.fromisoformat(m['time'])-D.fromisoformat(p['time'])).total_seconds()
+        d=wrap(float(m['heading_before'])-float(p['heading_after']))
+        if 60<=dt<=600 and abs(d)<5: creep[m['host']].append(d/(dt/60))
+    cal=sum(m['kind']=='imu_calibrate' for m in MM)
+    print('  IMU creep while still (deg/min, median per robot): '+', '.join('%s %+.2f (n%d)'%(h[-6:],med(v),len(v)) for h,v in sorted(creep.items()) if len(v)>=3)+'; IMU recalibrations %d'%cal)
     names={}
     for r in P:
         if lo<=r['time']<hi: names[r['host']]=r['robot']
