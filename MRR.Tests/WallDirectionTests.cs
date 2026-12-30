@@ -83,6 +83,43 @@ public class WallDirectionTests
         Assert.False(ForwardIsBlocked(BoardWithWall(2, 2, Direction.None, 0)));
     }
 
+    /// <summary>
+    /// The BlockDirection command is what plays the crash sound (RobotEffects), so a blocked
+    /// move must list it exactly once, after the squares the robot did drive.
+    /// </summary>
+    [Fact]
+    public void Forward3_WallAfterOneSquare_CancelsRestAndListsOneBlockAfterTheMove()
+    {
+        var robot = new PlayerState
+        {
+            ID = RobotId,
+            PlayerStatus = tPlayerStatus.ReadyToRun,
+            Priority = 1,
+            CurrentPos = new RobotLocation(Direction.Up, 2, 5),
+        };
+        robot.NextPos = new RobotLocation(robot.CurrentPos);
+
+        var hand = new CardList();
+        hand.Add(new MoveCard(1, MoveCard.tCardType.Forward3) { Owner = RobotId, PhasePlayed = 1 });
+
+        var plan = new CreateCommands(new TurnRequest
+        {
+            Turn = 1,
+            Phase = 0,
+            PhaseCount = 1,
+            GameState = 6,
+            Board = BoardWithWall(2, 4, Direction.Up, 0), // bar on the top edge of (2,4)
+            Players = [robot],
+            GameCards = hand,
+        }).CreateTurn();
+        Assert.True(plan.Planned, plan.Summary);
+
+        var move = Assert.Single(plan.Commands, c => c.CommandType == SquareAction.Move);
+        var block = Assert.Single(plan.Commands, c => c.CommandType == SquareAction.BlockDirection);
+        Assert.Equal(RobotId, block.RobotID);
+        Assert.True(block.NormalSequence > move.NormalSequence);
+    }
+
     [Theory]
     [InlineData(Direction.Up, true)]     // bar on the top edge of (2,4): beam stopped entering
     [InlineData(Direction.Down, true)]   // bottom edge: beam stopped leaving

@@ -81,6 +81,7 @@ or swapping a sound is a one-line edit.
 |---|---|---|---|
 | Robot fires its laser | `FireCannon` (shooter) | Quick white-to-red sweep around the ring | `huah` |
 | Robot is damaged (laser, pit edge, etc.) | `Damage` | Whole ring red, 2 fast pulses | `crash` |
+| Robot runs (or is pushed) into a wall, Block square or enclosed board edge; rest of the move canceled | `BlockDirection` (a `DB` command; `CommandProcess` plays effects for those too) | none | `crash` |
 | Robot touches its next flag | `Flag` (Value = flag #) | Gold; light `min(flag#,6)` LEDs, hold ~1 s | `tada` |
 | Robot wins | win message / `GameWinner` | Rainbow spin ×3 | `cheer` |
 | Robot gains energy | `SetEnergy` (only when it rose) | Short green pulse | `pickup` |

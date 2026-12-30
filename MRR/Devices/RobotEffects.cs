@@ -61,6 +61,9 @@ namespace MRR.Devices
                         All(255, 0, 0), new Wait(120), Off(),
                     };
 
+                case SquareAction.BlockDirection: // ran (or was pushed) into a wall: rest of the move is canceled
+                    return new List<Step> { new Snd("crash") };
+
                 case SquareAction.Flag:
                 case SquareAction.TouchFlag:
                 case SquareAction.TouchKotHFlag:
