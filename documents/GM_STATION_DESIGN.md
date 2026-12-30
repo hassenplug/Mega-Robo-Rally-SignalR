@@ -62,8 +62,8 @@ and the right panel show:
 
 | Display item | Columns | Right panel | Shown when |
 |---|---|---|---|
-| Off | F/E/C, status | player messages + direction buttons | always |
-| Show My Deck | F/E/C, status | selected robot's deck, discard, last hand (card images) | game running |
+| Off | F/E/C, status | every robot's player messages + direction buttons (only shown here, 2026-12-30) | always |
+| Show My Deck | F/E/C, status | selected robot's message / direction buttons, then its deck, discard, last hand (card images; no program cards) | game running |
 | Shut Down | **Sit Out** toggle, status | Shut Down panel + Computer Player level | game running |
 | Robots | location (R/C + arrow), battery % | tap a robot to swap its AIM base | always |
 | Game Control | seat-facing arrow, **Align** | start-game picker / Next State / End Game / Shut Down Pi | always |

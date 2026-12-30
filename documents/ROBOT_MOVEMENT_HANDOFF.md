@@ -220,6 +220,22 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
   - Robots facing a belt drift sideways about twice as much over the next 2-3 squares as others, so these are
     the pictures worth correcting.
   - Recommended as a fallback for the belt reading. See the plan's "Across prototype".
+- **Played 2026-12-28 (board 17, 42 turns, same code): the best game so far.**
+  - Sideways median 2.8 mm, p90 9.1; camera yaw p90 1.19°. Steady from turn 1 to 42.
+  - 118 belt checks, ratio median 1.01; no nudge went the wrong way (one check misread).
+  - Robot body AIM-3A8A8B18 has 15 of 42 over-20 mm readings since 12-12. In turns 41-42 it sat 20-35 mm off
+    for 2 turns, "left for the GM", which only reaches the logs.
+  - Twitch's body was swapped to AIM-1A5E7918 at turn 41. That body has no camera calibration, but its belt
+    nudges worked. See the plan's "Game 2026-12-28".
+- **Tile check, 2026-12-28 (offline, `tools/movement_review/tile_check.py`).** It asks whether the square ahead
+  in each picture looks like the tile the board says.
+  - Matching tile templates is not reliable enough.
+  - Comparing the dark share with the night's own pictures of the same tile flagged 11 of 1,054 pictures.
+    Of 7 checked by eye, 5 were robots far off inside their square (Hulk 27 mm forward for 3 phases; Twitch
+    half a square sideways for T11-T13), and 2 were false alarms.
+  - None was in the wrong square.
+  - The game's own verdicts (guard rejects, "seams on one side only" repeated, "left for the GM") flagged
+    each case. Recommended: show them per robot on the GM screen. See the plan's "Tile check".
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
 
 **Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.

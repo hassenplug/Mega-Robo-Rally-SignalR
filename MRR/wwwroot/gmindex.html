@@ -54,6 +54,8 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
 #programScreenSubmenu { display:none; position:absolute; top:0; left:100%; z-index:6; background:#ffffff; padding:6px; width:130px; }
 #playerButtons .button { display:block; width:100%; margin:0 0 6px 0; background-color:#ff0000; color:#ffffff; white-space:normal; }
 #programPanel img { width:50px; cursor:pointer; }
+/* The picked robot's own message and direction buttons (loadrobots.js): only in Show My Deck. Display > Off lists every robot's (#batteryButtons). */
+#programPanel:not(.deckView) :is(#messagetable, #messagetablespace, #directionPickerRow) { display:none !important; }
 /* The robot whose program is showing on the right (F/E/C view only). */
 #mainTable .button.selectedRobot { outline:4px solid #000000; outline-offset:-4px; }
 /* Timing panel (menu: Timing) -- robot message speed, see MRR/Devices/CommandTiming.cs. */
@@ -96,8 +98,8 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
 <!-- GM-only status page, the Pi's own kiosk screen (~/.local/bin/mrr-kiosk.sh). Same
      js/loadrobots.js as index.html, always logged in as GM and always in GM view: each robot
      row is [connect toggle][robot][column 1][column 2]; the Display menu picks what the two
-     columns and the right side show (showall, VIEW_COLUMNS below). Every robot view keeps the
-     players' pending PlayerMsg and direction buttons at the top of the right side. buildPlayerRows/showall are replaced by the script at the bottom of this
+     columns and the right side show (showall, VIEW_COLUMNS below). The Off view shows all the
+     players' pending PlayerMsg and direction buttons on the right side; Show My Deck shows the picked robot's. buildPlayerRows/showall are replaced by the script at the bottom of this
      page; everything else (login, showplayerprogram, GM menu actions, connect/disconnect, start
      game) is loadrobots.js's own code. -->
 
@@ -190,7 +192,7 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
          game is running, gamestate 25). Otherwise:
          F/E/C view: the program panel (index.html's showProgramTemplate, minus its gmtable) for
          the robot picked by tapping its button -- js/loadrobots.js's showplayerprogram() fills it.
-         Battery view: one button per robot with a pending PlayerMsg, and a direction row per
+         Off view: one button per robot with a pending PlayerMsg, and a direction row per
          robot whose direction isn't locked yet. -->
     <div id="buttonPane">
         <!-- Robot message timing, toggled from the menu (toggleTiming). Times are ms, avg / max. -->
@@ -257,7 +259,7 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
         <div id="resultsPanel" style="display:none;">
             <div id="resultsBody" style="color:#606060;">Loading results...</div>
         </div>
-        <!-- Player message and direction buttons: shown in both views, above the program panel. -->
+        <!-- Player message and direction buttons, every robot's: only shown in the Display > Off view. -->
         <div id="batteryButtons">
             <div id="playerButtons"></div>
             <div id="directionButtons"></div>
@@ -312,8 +314,8 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
                     <td colspan="5" align="left">Shut Down can only be chosen while programming.</td>
                 </tr>
                 </tbody>
-                <!-- Show My Deck: the card/Spam count, deck, discard pile and last hand, under
-                     the program cards (renderDeckView() in js/loadrobots.js). -->
+                <!-- Show My Deck: the card/Spam count, deck, discard pile and last hand, in place
+                     of the program cards (renderDeckView() in js/loadrobots.js). -->
                 <tbody id="deckBody" style="display: none;"></tbody>
                 <tbody>
                 <tr id="shutDownRow" style="display: none;">
@@ -364,9 +366,9 @@ function buildPlayerRows(robots) {
 
 // "Display" menu: Off on every page load. Each view sets both robot columns and the right side:
 //   off         F/E/C | status      -- player buttons
-//   spam        F/E/C | status      -- player buttons + Show My Deck
-//   shutdown    Sit Out | status    -- player buttons + Shut Down panel + Computer Player
-//   robots      location | battery  -- player buttons; tapping a robot picks its AIM base
+//   spam        F/E/C | status      -- Show My Deck + the picked robot's own message / direction buttons
+//   shutdown    Sit Out | status    -- Shut Down panel + Computer Player
+//   robots      location | battery  -- tapping a robot picks its AIM base
 //   gamecontrol facing | Align      -- the start-game / game control panel
 //   flags, robotselect: F/E/C | status with their own panels.
 // (index.html's 'program' view isn't offered here.)
@@ -974,12 +976,13 @@ function showall() {
     var batteryMode = rightPanelView === 'robots';  // location + battery columns
     followRobotInfo(batteryMode);
     var cardView = rightPanelView === 'spam' || rightPanelView === 'shutdown';
-    document.getElementById('batteryButtons').style.display = (gameControl || flagView || robotSelect || resultsView) ? 'none' : '';
+    document.getElementById('batteryButtons').style.display = rightPanelView === 'off' ? '' : 'none';
     document.getElementById('flagsHeader').innerText = VIEW_COLUMNS[rightPanelView] || 'F/E/C';
     // Re-read SeatOrientation each time Game Control is opened while no game is running.
     if (!gameControl) seatDirections = null;
     else if (showGmStart && seatDirections === null) loadSeatDirections();
     document.getElementById('programPanel').style.display = cardView ? '' : 'none';
+    document.getElementById('programPanel').classList.toggle('deckView', rightPanelView === 'spam');
     updateComputerRow(rightPanelView === 'shutdown');
 
     // showplayerprogram() looks robots up by Priority (CurrentLine), which changes every turn:
@@ -1100,7 +1103,7 @@ function showall() {
     });
 
     document.getElementById('noPlayerButtons').style.display =
-        (cardView || buttons.children.length || dirButtons.children.length) ? 'none' : '';
+        (buttons.children.length || dirButtons.children.length) ? 'none' : '';
 }
 
 // ── Display > Robots: location + battery ────────────────────────────────────

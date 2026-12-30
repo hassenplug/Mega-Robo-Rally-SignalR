@@ -196,14 +196,18 @@ renamed `gmbuttons.html`). It uses the same `js/loadrobots.js` as `index.html`, 
 
 - It always logs in as GM (sets the `mrr_seat` cookie to the GM code) and starts in GM view.
   Anything else opened in the Pi's own browser is therefore logged in as GM too.
-- It shows no cards. Each robot row is: a narrow, text-free **connect button** colored with
+- Each robot row is: a narrow, text-free **connect button** colored with
   the robot's `ConnectStatusColor` (tap to connect/disconnect), the robot name in its colors,
   F/E/C, and the robot's status (`StatusToShow` / `StatusColor`).
 - The **☰ header above the connect buttons** opens the GM menu (Next State, End Game, Clear
   Cookies, Program Screen, All Connections > Connect / Disconnect). Five taps within 10 seconds still opens `logout.html`.
-- The pane to the right of the table shows a button for **every robot with a pending `PlayerMsg`**;
-  tapping one confirms it for that robot (`/api/player/3/{RobotID}`). While no game is running
-  (gamestate 25) it also shows the start-game picker.
+- The pane to the right of the table is picked by the **Display** menu (table in
+  [GM_STATION_DESIGN.md §2](documents/GM_STATION_DESIGN.md)). In **Off** it shows a button for
+  **every robot with a pending `PlayerMsg`** (tapping one confirms it for that robot,
+  `/api/player/3/{RobotID}`) and a direction row per robot whose direction isn't locked; since
+  2026-12-30 those show only there, and **Show My Deck** shows the picked robot's own message and
+  direction buttons above its deck. While no game is running (gamestate 25) Game Control shows
+  the start-game picker.
 - **Layout (2026-10-16):** built around the 800×480 DSI screen (§1.9) as one fixed page with no
   page scroll: a top bar (☰ menu, game message, F/E/C ↔ Battery toggle), the robot table on the
   left (490 px, 66 px rows), and the buttons on the right. The right pane holds the PlayerMsg
@@ -494,7 +498,14 @@ stored command list is what lets a turn resume after a restart.
 
 ### 3.3 Players
 
-Phones open `http://mrobopi:5000/` and see their hand and five registers. If robot
+Phones open `http://mrobopi:5000/` and see their hand and five registers. The ☰ menu picks
+what the right-hand panel shows: **Program Cards** (registers + dealt hand, the default),
+**Shut Down** or **Show My Deck** (card/Spam count, deck, discard pile and last hand, without
+the program cards). Tapping a robot's status flips to Shut Down and back; tapping the title
+(top right) flips between Program Cards and Show My Deck (2026-12-30; for the GM it toggles
+the GM view instead). The panel never scrolls on its own: the player phones run the page in a
+kiosk app whose pull-to-refresh reloads the page when its document is at the top, even if an
+inner box is scrolled, so the deck simply lengthens the page. If robot
 touchscreens are enabled (`GET /api/settings/robot-screen?enabled=true`) players can also
 program from the robot's own LCD.
 

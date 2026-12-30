@@ -10,7 +10,12 @@ prototype (offline, same evening) reads 47% of belt pictures (85% of straight be
 1.6 mm at p90 of an independent fit of the belt print ("Belt prototype"). Built into the game the same
 evening, acting on belt squares (setting `GridAlignment:PhaseCorrectionBelts`); not yet played ("Belt reading in
 the game"). First played 2026-12-22 (board 17): 91% of 56 belt nudge checks moved within ±30% of what was asked, and none
-the wrong way ("Game 2026-12-22"). An offline prototype then read belts across the view from the square
+the wrong way ("Game 2026-12-22"). Played again 2026-12-23 with nothing changed: 90% of 78 belt checks, none the
+wrong way, but camera yaw larger and leaning clockwise on every robot ("Game 2026-12-23"). Played 2026-12-28 (42 turns): the best yet, sideways p90 9.1 mm and steady all game; one robot body
+(AIM-3A8A8B18) gives most readings over 20 mm, which are only logged ("Game 2026-12-28"). An offline tile check that night found no robot in a
+different square from the game's, but 5 robots far off within theirs on belt squares, for up to 3 phases ("Tile
+check"). An offline
+prototype then read belts across the view from the square
 beyond: within about 2 mm at p90, adding about one nudge a turn ("Across prototype"); not built. Steps 4-6 are
 a plan for the rest.** Follows [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md)
 Phase 3 (the camera correction once per phase) and the game reviews in
@@ -805,6 +810,156 @@ page changes). `game_review.py "12-22=2026-12-22 20:25..2026-12-22 22:00"`. Serv
 - **Turns and IMU** as before: end error |p90| 1.2-1.4°; IMU creep about 0; 140 recalibrations.
 - **Small log quirk:** a value that rounds to zero from below is logged as `-+0.0`. This comes from .NET's
   `+0.0;-0.0` format and is older than this change. `game_review.py` already reads it.
+
+### Game 2026-12-23, board 17: second game with the belt reading
+
+18:29-20:23, 25 turns, 755 end-of-phase pictures. Same code, settings and board layout as 12-22 (the saved
+`board-17-*.json` files are identical). `game_review.py "12-23=2026-12-23 18:25..2026-12-23 20:30"`. Server log
+saved as `/home/mrr/images/phase/server-log-20261223.txt`. No robot dropped during the game: the log's
+connection failures are at 18:19, before the robots were on. Turns 14-15 took 10 and 8 minutes, all of it in
+programming (state 4).
+
+- **Belt nudges hold up.** 365 pictures had a belt ahead. The belt reading read 202 (55%; 12-22: 50%) and
+  nudged 87.
+  - 78 belt nudges were checked: 70 (90%) within ±30%, none the wrong way. Ratio median 1.01 (p10 0.81,
+    p90 1.28). Left over afterwards: median 0.8 mm, p90 1.7.
+  - The misses are small nudges (5-8 mm) that moved 2.5-4.4 mm too far, or one 6 mm nudge that moved 3.2.
+- **Two-seam nudges:** 75 checks, 88% within ±30% (12-22: 94%), none the wrong way. The misses are 5 mm
+  nudges that moved 7.5-7.9 mm. Forward: 58 checks, ratio median 1.00 (p10 0.73, p90 1.16).
+- **Belt readings at the end of a phase:** |side| median 4.7 mm, p90 11.0, 7 over 20 mm (12-22: 4.5 / 10.3 / 2).
+  Turns 1-8 / 9-16 / 17-25: p90 9.9 / 15.2 / 11.1.
+- **Overall, trusted readings:** 39% of pictures trusted (12-22: 48%). More pictures faced belts this time
+  (365 against 289), and the board check found side seams unreadable on 330 (257).
+  - Sideways median 4.3 mm, p90 12.7, over 20 mm 9 (3.1%). That is the same as the 12-20 evening game
+    (4.3 / 13.7 / 3.2%); 12-20 afternoon was 3.4 / 10.7 / 0.7%. 12-22 (2.9 / 11.0 / 1.2%) is still the best.
+  - Forward median 3.9, p90 13.3.
+  - Zoombot (AIM-3A8A8B18) was the worst: sideways p90 19.5 mm, 3 of the 9 readings over 20 mm (T14 P1,
+    T17 P2, T19 P2), all left for the GM. By eye all three are real offsets: the robot sits near one column
+    seam, with a camera height of 45-47 mm (the fixed height is 46.2). T19 P2 faces a belt across the view, so
+    the board check blocked it anyway.
+  - **Zoombot ended phases 2-5° clockwise from T15 to T23** (about 0° before and after). In T14-T15 it rode
+    belts along the board edge and was pushed twice. Its IMU heading jumped between commands while it wasn't
+    driving (-6° during T15 programming, then -10.6° and +22.8° within seconds at 19:33:55-19:34:00). It
+    was square again only after the GM removed and re-placed it by hand (20:15-20:18).
+  - **The heading reference does not straighten the body.** At 19:47:01 the camera set Zoombot's target 2.6°
+    anticlockwise of the IMU heading (150.77° against 153.37°). The next two drives ended at 153.6° and the
+    camera still read -2.8°. The hold bends the drive and leaves the body crooked, which is the open "Next"
+    item in ROBOT_MOVEMENT_HANDOFF.md. Sideways went from +3.3 to +23.1 mm over those two squares, more than a
+    2.6° crab explains (about 7 mm); not explained.
+  - IMU jumps over 2° between commands (move-log.csv): 45 tonight against 20 on 12-22. Trundlebot
+    (AIM-1AA57518) had 19, Twitch (AIM-426E8118) none. Many came in the pushes of T15 (19:33-19:35).
+- **Camera yaw is larger, and leans clockwise on every robot.** Median 0.86°, p90 2.18° (12-22: 0.50 / 1.40;
+  12-20: 0.70-0.74 / 1.57-1.81).
+  - The signed median is clockwise for all six robots (-0.39° to -1.02°), for all four facings, and through
+    the whole game (turns 1-8 / 9-16 / 17-25: -0.65 / -0.80 / -0.78°). On 12-22 it was -0.3 to -0.5°.
+  - The IMU heading change per straight move was slightly clockwise for 4 of 6 robots (+0.06 to +0.10°;
+    about 0 on 12-22).
+  - The heading reference is reset from every trusted reading, so robots still end phases about 0.8°
+    clockwise after it. Cause not found.
+- **Nudges:** 171 sideways (87 from belts) and 68 forward/back over 25 turns, about 9.6 a turn (12-22: about 8).
+  - The capture still fits: picture span median 2 s, max 4 s.
+  - 7 pictures were missing (`ws_img` fetch cancelled).
+- **Turns and IMU** as before: end error |p90| 1.1-1.4°; IMU creep about 0; 151 recalibrations.
+
+### Game 2026-12-28, board 17: the best game so far
+
+19:24-21:44, 42 turns, 1,260 end-of-phase pictures. Same code, settings and board layout as 12-22 and 12-23.
+`game_review.py "12-28=2026-12-28 19:20..2026-12-28 21:50"`. Server log saved as
+`/home/mrr/images/phase/server-log-20261228.txt`.
+
+- **Best numbers yet.** Trusted readings: 47% of pictures.
+  - Sideways: median 2.8 mm, p90 9.1, 5 over 20 mm (0.9%). 12-22: 2.9 / 11.0 / 1.2%. 12-23: 4.3 / 12.7 / 3.1%.
+  - Forward: median 3.2 mm, p90 9.4.
+  - Camera yaw: median 0.46°, p90 1.19°. The clockwise lean of 12-23 is gone (signed medians -0.17 to -0.52°).
+- **It held for all 42 turns.** By turns 1-14 / 15-28 / 29-42:
+  - sideways p90 8.5 / 8.0 / 10.8 mm;
+  - camera yaw p90 1.34 / 1.10 / 1.06°;
+  - nudge-check ratios between 0.97 and 1.06 in every third.
+- **Nudges:** 260 sideways (123 from belts) and 133 forward/back, about 9.4 a turn. The capture still fits:
+  picture span median 1 s, max 4 s.
+  - 118 belt checks: ratio median 1.01 (p10 0.85, p90 1.19), none the wrong way.
+  - 135 two-seam sideways checks: ratio 1.03 (0.82-1.28).
+  - 127 forward checks: ratio 1.00 (0.71-1.34).
+  - The one forward "miss" (T26 P3 Trundlebot, asked +14 mm, read -22.7) was the check misreading a line
+    (camera height 51.3 mm against 46.7). By eye, the belt band ahead sits lower in the check picture, so the
+    robot moved forward as asked.
+- **The belt reading** read 301 of 526 belt-ahead pictures (57%; 12-22: 50%, 12-23: 55%).
+- **Turns and IMU** as before: end error |p90| 1.2-1.3°; IMU error at moves median 0.60°, p90 1.49; creep
+  about 0; 253 recalibrations.
+- **One robot body is the outlier: AIM-3A8A8B18** (Spinbot tonight; Zoombot on 12-23, Hulk X90 on 12-12 and
+  12-20).
+  - Tonight 3 of the 5 sideways readings over 20 mm were Spinbot's, and its sideways p90 was 11.0 mm, the
+    highest.
+  - On the squares the board check reads (12-12 to 12-28), this body has 15 of the 42 readings over 20 mm
+    (sideways or forward). Six bodies share the rest.
+  - Its camera calibration has the largest yaw of the six (-1.72°, measured 2026-11-29).
+  - In turns 41-42 it ran 20-35 mm off centre for 2 turns.
+    - T41 P1: sideways +23.7 mm. T41 P3: forward +20.2 mm, the same board axis after a turn.
+    - T42 P1: +29.0 mm.
+    - By T42 P4 the right column seam runs almost straight up the middle of the picture, so the camera sat
+      nearly over the seam. The detector read about 22 mm there, with a camera height of 37 mm, and did not
+      trust it.
+    - Each over-20 reading was "left for the GM". That only goes to `phase-log.csv` and the server log;
+      nothing shows on the GM screen.
+- **Over-20 readings are often real.** Across 12-12 to 12-28 there were 19 sideways and 23 forward readings
+  over 20 mm on readable squares. 14 had a trusted picture of the same robot and facing within the next 3
+  pictures (some are the same offset seen twice in a row):
+  - in 9 the offset was still there (18-28 mm);
+  - in 5 it was smaller or gone (-13.6, -10.2, 3.0, 0.9 and 0.6 mm), from a move, a push or the GM.
+  - Turn 1 P2 Spinbot (forward -28.5 mm, sideways +18) was a real offset by eye.
+- **A body swap mid-game.** Between turns 40 and 41 (21:31), Twitch's body changed from AIM-328D8418 to
+  AIM-1A5E7918.
+  - AIM-1A5E7918 has no camera calibration (`camera-calibration.json` lists the other six).
+  - It worked anyway: 3 belt nudge checks moved 5.4, 5.5 and 6.7 mm for 7, 6 and 7 asked.
+  - Its untrusted two-seam pictures (camera height 57-88 mm) were beside the board-edge rail, where the rail's
+    top edge is taken for a seam. The board check blocks those squares anyway.
+- **Not movement:** at 20:41 the server log shows `[CPU 6] applying a program failed: Record has changed since
+  last read in table 'MoveCards'` during programming (a DB concurrency error).
+
+### Tile check, 2026-12-28 (offline, the 12-28 pictures)
+
+The game never reads tiles from the picture. What is ahead comes from the board layout and the square the game
+thinks the robot is on. The only check against the picture is the belt guard ("column middle is light: not
+the belt the board shows"). `tools/movement_review/tile_check.py` checks offline whether the square ahead looks
+like the tile the board says:
+- it warps the part of the square ahead the camera sees (50-100 mm, ±28 mm) to a top-down patch;
+- it scores the patch against every tile on the board, turned to its rotation and the robot's facing;
+- the templates are the real-tile photos (`MRR.Config/wwwroot/images/real`), with the catalog art for merges.
+
+Run: `python3 -I tile_check.py oneseam.csv FROM TO [--draw N]`. It takes about 10 minutes for 1,260 pictures on
+the Pi, so don't run it during a game.
+
+- **Matching against templates is not good enough to say where a robot is.**
+  - Correlation tells printed tiles apart (the right kind for 70-92% of gears, flags and belts), but fails on
+    plain squares, where it mostly measures the lighting gradient (37%).
+  - A dark/light mask comparison fixes plain squares (90%), but belts, pits and merges all look alike to it.
+  - The templates differ from the pictures. Fast belts read 70% dark in the pictures and 32% in their photo.
+    Orange gears read dark in dim light.
+- **What works: the dark share against the game's own pictures.** This compares how much of the patch is dark
+  print with the median of the night's pictures of the same tile, seen the same way.
+  - Flagged: a light tile (plain, gear, flag) over 35% dark, or a belt or pit under 25% dark. That was 11 of
+    1,054 pictures.
+  - 7 checked by eye: 5 are robots far off within their square, 2 are false alarms (orange gears in dim light).
+    - **Hulk X90, T08 P4-T09 P1:** about 27 mm too far forward for 3 phases. The trusted forward reading
+      (77.4 mm) was not acted on because a belt was ahead. The belt guard did notice ("not the belt the board
+      shows"). At T09 P1 the offset was -24.6 mm, "left for the GM".
+    - **Twitch (AIM-328D8418), T11-T13:** about half a square sideways, the camera over the seam between a belt
+      and a plain tile. At T12 P1 it was also turned well off the grid. The detector said "seams on one side
+      only" phase after phase, so nothing was done.
+    - **Hulk X90, T30 P3,** and **Spinbot, T42 P4:** the camera nearly over a column seam.
+- **No picture showed a robot in a different square from the game's.** Every flagged robot was in the square
+  the game said, but far off inside it. That can't rule out a whole-square error between tiles that look alike
+  (plain next to plain).
+- **A seam straight ahead is no use as a signal.** "A seam within 12 mm of straight ahead, in both samplings"
+  fires on 177 pictures (15%), mostly belts along the view, where the arrow print also runs straight ahead.
+- **What it shows:** the big offsets build up on belt squares, where the camera correction is held back, and
+  last several phases. The game already has signs of them:
+  - the guard reject;
+  - "seams on one side only" several phases running;
+  - "left for the GM".
+  
+  Showing those per robot on the GM screen is cheaper than tile recognition, and would have caught every case
+  above.
 
 ### Across prototype, 2026-12-22 (offline, all board-era frames)
 

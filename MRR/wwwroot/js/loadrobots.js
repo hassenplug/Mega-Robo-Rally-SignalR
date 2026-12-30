@@ -487,9 +487,9 @@ function showplayerprogram(pl) // show program for this line
     updateSaveButton(rbt);
 
     var active = canProgram();
-    // Show My Deck ('spam') is the Program Cards view with the deck rows (deckBody) under it.
+    // Show My Deck ('spam') shows only the deck rows (deckBody), without the program cards.
     var deckView = rightPanelView === 'spam';
-    var handView = rightPanelView === 'program' || deckView;
+    var handView = rightPanelView === 'program';
     var cardsView = handView || rightPanelView === 'shutdown';
     showRow("PlayedRow", cardsView);
     showRow("PlayedSpacer", cardsView);
@@ -513,7 +513,6 @@ function showplayerprogram(pl) // show program for this line
 
     updateDirectionPicker(rbt);
     updateShutDownButton(rbt);
-    fitProgramScroll(); // the rows shown may have changed height
 }
 
 // ── Last player's Save button ────────────────────────────────────────────────
@@ -571,7 +570,7 @@ function toggleShutDown() {
 // 'program'  -- the program registers + dealt hand (index.html's default)
 // 'shutdown' -- the program registers + the "extras" panel: the Shut Down toggle now; Haywire
 //               and option cards are meant to be added here later
-// 'spam'     -- "Show My Deck": the 'program' view, then the card/Spam count, the deck, the
+// 'spam'     -- "Show My Deck": no program cards, just the card/Spam count, the deck, the
 //               discard pile (/api/cards/{robotId}) and the last hand (/api/history/turn)
 // Only a view setting for this device -- nothing is sent to the server. Each page's menu items
 // are id'd viewMenu-<view>; rows or items a page lacks are skipped (showRow, markViewMenu).
@@ -604,6 +603,13 @@ function markViewMenu() {
 // Tapping a robot's status flips between the dealt hand and the Shut Down panel.
 function toggleExtrasPanel() {
     setRightPanelView(rightPanelView === 'shutdown' ? 'program' : 'shutdown');
+}
+
+// index.html's title (top right): a GM toggles the GM view, as before; a player flips
+// between Program Cards and Show My Deck.
+function handleTitleTap() {
+    if (IsGM) { toggleGmView(); return; }
+    setRightPanelView(rightPanelView === 'spam' ? 'program' : 'spam');
 }
 
 function showRow(id, show) {
@@ -642,56 +648,6 @@ function updateDeckView(rbt) {
             console.error(err.toString());
         });
 }
-
-// index.html only: the program panel (#showprogram) spans every player row (buildPlayerRows'
-// rowspan), so the deck rows would stretch the whole player list. In Show My Deck the panel's
-// contents (#programScroll) scroll as one instead -- program cards, dealt hand and deck
-// together -- in a box as tall as the panel is without the deck, i.e. the height the Program
-// Cards view has, so the player rows don't change. No limit in the other views.
-// gmindex.html has no #programScroll, so this does nothing there.
-// Measuring means hiding the deck for a moment, which resets the box's scroll position. That
-// fights a scroll the player is in the middle of (it runs on every broadcast and card-image
-// load), so measure again only when something the height depends on has changed: the page
-// width (not height: a phone's address bar showing/hiding while scrolling changes that), the
-// number of player rows, and the height of the cards above the deck -- which can be read
-// without hiding anything.
-var programScrollKey = null;
-
-function fitProgramScroll() {
-    var box = document.getElementById('programScroll');
-    var cell = document.getElementById('showprogram');
-    if (!box || !cell) return;
-    var limited = rightPanelView === 'spam';
-    box.classList.toggle('limited', limited); // index.html's CSS: room for a desktop scrollbar
-    document.documentElement.classList.toggle('deckView', limited); // index.html's CSS: no pull-to-refresh
-    if (!limited) { box.style.maxHeight = ''; programScrollKey = null; return; }
-    var deck = document.getElementById('deckBody');
-    var table = box.querySelector('table');
-    var above = deck.getBoundingClientRect().top - table.getBoundingClientRect().top;
-    var key = [window.innerWidth, document.getElementById('playerRows').rows.length, above].join('|');
-    if (key === programScrollKey && box.style.maxHeight) return;
-    programScrollKey = key;
-    var scrollTop = box.scrollTop; // hiding the deck below resets it
-    // The cell's height with the deck hidden and no limit on the box: what the player rows
-    // and the cards above the deck need.
-    box.style.maxHeight = '';
-    deck.style.display = 'none';
-    var style = getComputedStyle(cell);
-    var height = cell.getBoundingClientRect().height
-        - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    deck.style.display = '';
-    box.style.maxHeight = height + 'px';
-    box.scrollTop = scrollTop;
-}
-
-window.addEventListener('resize', fitProgramScroll);
-// The card images have no height until they load, so the cards above the deck grow as they
-// arrive: fit again then. ('load' doesn't bubble, hence the capture listener.) The deck's own
-// images don't change the height.
-document.addEventListener('load', function (ev) {
-    var img = ev.target;
-    if (img.tagName === 'IMG' && img.closest('#showprogram') && !img.closest('#deckBody')) fitProgramScroll();
-}, true);
 
 // Drawn straight into the program table's deckBody <tbody>, so the cards line up in the same
 // 5 columns as the program registers and dealt hand above -- but without their white cells.
