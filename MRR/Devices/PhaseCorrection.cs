@@ -11,7 +11,8 @@ namespace MRR.Devices
     ///
     /// Numbers from the 2026-11-28 game (275 trusted readings): 80% of robots were within 8 mm,
     /// 20% at 8-20 mm, 2% further. Readings over 20 mm are rare and are where a misread would do
-    /// the most harm, so they are logged and left for the GM.
+    /// the most harm, so they were logged and left for the GM. Since 2026-12-30 (LargeEnabled) a trusted
+    /// two-seam reading of 20-35 mm gets a nudge capped at 20 mm instead; over 35 mm is still left for the GM.
     /// </summary>
     public static class PhaseCorrection
     {
@@ -50,6 +51,30 @@ namespace MRR.Devices
         public static bool BeltsEnabled { get; set; }
 
         /// <summary>
+        /// Nudge a trusted two-seam reading of MaxReadingMm-MaxLargeReadingMm (20-35 mm), sideways or forward,
+        /// by at most MaxReadingMm, instead of leaving it for the GM (GridAlignment:PhaseCorrectionLarge,
+        /// /api/settings/phase-correction?large=). Built 2026-12-30: "left for the GM" only reached the logs,
+        /// and the offsets stayed. On board 17 (12-12 to 12-28) 42 trusted readings over 20 mm on readable
+        /// squares, and where a later picture showed the same robot, 9 of 14 were still there; 12-30 had 6
+        /// (Spinbot -21 then -28.5 mm). The cap keeps a misread's harm to a normal nudge, and the check picture
+        /// after it, and the next phase's picture, take out the rest. Belt readings are not included: one seam
+        /// read that far off may be the next column's.
+        /// </summary>
+        public static bool LargeEnabled { get; set; }
+
+        /// <summary>
+        /// When the belt reading over the square ahead has nothing (typically a belt across the view: its band
+        /// hides the column seams), nudge sideways from the same reading over the square beyond
+        /// (SeamAnalysis.FarSideMm), if the board says that square's seams can be read: a pair needs one readable
+        /// side, a single seam must be on a readable side (GridAlignment:PhaseCorrectionBeltsFar,
+        /// /api/settings/phase-correction?far=). Needs BeltsEnabled. Built 2026-12-30 from the offline across
+        /// prototype (BOARD_AWARE_ALIGNMENT_DESIGN.md, "Across prototype"): within 1.6-2.6 mm at p90 of the
+        /// two-seam reading, about one more nudge a turn. Like the belt reading, sideways only, and over 20 mm is
+        /// left for the GM.
+        /// </summary>
+        public static bool FarEnabled { get; set; }
+
+        /// <summary>
         /// The offset every robot uses without calibration: no heading or sideways offset, and the shared
         /// forward reference: the cross-seam distance of a centered robot, AheadMm (GridAlignment:
         /// SharedForwardReferenceMm). 104 mm is the median of the 2026-12-07 game's 181 trusted readings
@@ -73,6 +98,10 @@ namespace MRR.Devices
         // that game would have nudged 79 of 206 readings instead of 43; players never waited at 8 mm.
         public const double ThresholdMm = 5;
         public const double MaxReadingMm = 20;
+        // With LargeEnabled, readings up to this are nudged (capped at MaxReadingMm). Trusted readings on board 17
+        // went up to 35.4 mm; past that the robot is near half a square (38 mm) off and the seams could be the
+        // next column's or row's.
+        public const double MaxLargeReadingMm = 35;
         // Nudge the full reading: in the 2026-12-07 game, 38 checks right after a nudge showed robots move
         // a median 1.02x what is asked (80% within 0.76-1.16x), so the earlier 0.8 left them ~2 mm short.
         public const double NudgeGain = 1.0;
@@ -85,10 +114,10 @@ namespace MRR.Devices
         /// 0 = none. HeadingCorrectionDeg: clockwise degrees to add to the robot's current heading for its
         /// heading-hold reference, null = leave it. SideMm / ForwardMm / YawDeg: the reading after the
         /// camera offset (ForwardMm positive = further back than when calibrated), null when not used.
-        /// FromBelt: SideMm is the belt reading.
+        /// FromBelt: SideMm is the belt reading; FromFar too, and it is the reading over the square beyond.
         /// </summary>
         public record Plan(int NudgeMm, int ForwardNudgeMm, double? HeadingCorrectionDeg,
-            double? SideMm, double? ForwardMm, double? YawDeg, string Reason, bool FromBelt = false)
+            double? SideMm, double? ForwardMm, double? YawDeg, string Reason, bool FromBelt = false, bool FromFar = false)
         {
             public bool IsNone => NudgeMm == 0 && ForwardNudgeMm == 0 && HeadingCorrectionDeg == null;
         }
@@ -107,7 +136,7 @@ namespace MRR.Devices
         {
             if (robotAhead) return new Plan(0, 0, null, null, null, null, "another robot directly ahead");
             bool checkBoard = board != null && BoardCheckEnabled;
-            if (checkBoard && board!.BeltAhead && BeltsEnabled) return BeltPlan(seams, offset);
+            if (checkBoard && board!.BeltAhead && BeltsEnabled) return BeltPlan(seams, offset, board);
             if (checkBoard && !board!.SideSeams) return new Plan(0, 0, null, null, null, null, "board: " + board.Reason);
             if (!seams.Trusted) return new Plan(0, 0, null, null, null, null, seams.Verdict);
 
@@ -117,14 +146,14 @@ namespace MRR.Devices
                 return new Plan(0, 0, null, side, null, yaw, $"heading {yaw:+0.0;-0.0}° is not believable");
 
             var notes = new List<string>();
-            int nudge = Correction(-side, $"sideways {side:+0.0;-0.0} mm", "right", "left", notes);
+            int nudge = Correction(-side, $"sideways {side:+0.0;-0.0} mm", "right", "left", notes, LargeEnabled);
 
             // Forward needs the robot's own centered distance from a calibration made since 2026-12-06.
             double? forward = seams.AheadMm is double z && offset?.AheadMm is double z0 ? z - z0 : null;
             int forwardNudge = 0;
             if (forward is double fb && checkBoard && !board!.CrossSeam) notes.Add($"forward {fb:+0.0;-0.0} mm not used (board: {board.Reason})");
             else if (forward is double fwd && !ForwardEnabled) notes.Add($"forward {fwd:+0.0;-0.0} mm (measured only)");
-            else if (forward is double fwd2) forwardNudge = Correction(fwd2, $"forward {fwd2:+0.0;-0.0} mm", "forward", "back", notes);
+            else if (forward is double fwd2) forwardNudge = Correction(fwd2, $"forward {fwd2:+0.0;-0.0} mm", "forward", "back", notes, LargeEnabled);
             else notes.Add(offset?.AheadMm == null ? "forward not used (no forward calibration)" : "forward not used (no cross seam)");
 
             double? heading = offset != null ? yaw : null;
@@ -134,10 +163,25 @@ namespace MRR.Devices
 
         // A belt in the square ahead: sideways from the belt reading, nothing else. Its seams are told from the
         // belt print by the floor beside them, which says nothing about the heading or the far seam.
-        private static Plan BeltPlan(SeamAnalysis seams, CameraCalibration.Offset? offset)
+        private static Plan BeltPlan(SeamAnalysis seams, CameraCalibration.Offset? offset, BoardSeams.View board)
         {
             if (seams.BeltSideMm is not double belt)
-                return new Plan(0, 0, null, null, null, null, "belt: " + (seams.BeltVerdict ?? "not read"), FromBelt: true);
+            {
+                string why = "belt: " + (seams.BeltVerdict ?? "not read");
+                if (!FarEnabled || !(board.BeyondLeft || board.BeyondRight))
+                    return new Plan(0, 0, null, null, null, null, why, FromBelt: true);
+                // The square beyond: a pair needs one readable side, a single seam its own side readable.
+                string? far = seams.FarVerdict;
+                bool usable = seams.FarSideMm != null && (far == "pair"
+                    || far == "left seam" && board.BeyondLeft || far == "right seam" && board.BeyondRight);
+                if (!usable)
+                    return new Plan(0, 0, null, null, null, null,
+                        why + "; beyond: " + (seams.FarSideMm != null ? $"{far} on the unreadable side" : far ?? "not read"), FromBelt: true);
+                double fs = seams.FarSideMm!.Value - (offset?.SideMm ?? 0);
+                var fnotes = new List<string> { why };
+                int fnudge = Correction(-fs, $"beyond {far}: sideways {fs:+0.0;-0.0} mm", "right", "left", fnotes);
+                return new Plan(fnudge, 0, null, fs, null, null, string.Join("; ", fnotes), FromBelt: true, FromFar: true);
+            }
             double side = belt - (offset?.SideMm ?? 0);
             var notes = new List<string>();
             int nudge = Correction(-side, $"belt {seams.BeltVerdict}: sideways {side:+0.0;-0.0} mm", "right", "left", notes);
@@ -145,10 +189,21 @@ namespace MRR.Devices
         }
 
         // A drive of NudgeGain x `error` (positive = toward `plus`) when it is ThresholdMm-MaxReadingMm; otherwise none.
-        private static int Correction(double error, string reading, string plus, string minus, List<string> notes)
+        // With `large`, MaxReadingMm-MaxLargeReadingMm gets a drive of MaxReadingMm toward `plus`/`minus` ("capped").
+        private static int Correction(double error, string reading, string plus, string minus, List<string> notes, bool large = false)
         {
             if (Math.Abs(error) < ThresholdMm) { notes.Add($"{reading}, within {ThresholdMm} mm"); return 0; }
-            if (Math.Abs(error) > MaxReadingMm) { notes.Add($"{reading} is over {MaxReadingMm} mm: left for the GM"); return 0; }
+            if (Math.Abs(error) > MaxReadingMm)
+            {
+                if (!large || Math.Abs(error) > MaxLargeReadingMm)
+                {
+                    notes.Add($"{reading} is over {(large ? MaxLargeReadingMm : MaxReadingMm)} mm: left for the GM");
+                    return 0;
+                }
+                int capped = (int)(Math.Sign(error) * MaxReadingMm);
+                notes.Add($"{reading} is over {MaxReadingMm} mm: nudge {MaxReadingMm} mm {(capped > 0 ? plus : minus)} (capped)");
+                return capped;
+            }
             int mm = (int)Math.Round(error * NudgeGain);
             notes.Add($"{reading}: nudge {Math.Abs(mm)} mm {(mm > 0 ? plus : minus)}");
             return mm;

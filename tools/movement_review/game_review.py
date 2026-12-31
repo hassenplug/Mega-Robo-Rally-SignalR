@@ -25,10 +25,18 @@ for arg in sys.argv[1:]:
     bc=Counter(re.sub(r' \(.*','',r['board_check']) for r in R if r.get('board_check'))
     if bc: print('  board check: '+', '.join(f'{k} {v}' for k,v in bc.most_common()))
     acts=[r['action'] for r in R]
+    cap=[r for r in R if '(capped)' in r['plan']]   # readings 20-35 mm nudged 20 mm (PhaseCorrection.LargeEnabled, 2026-12-30)
+    left=sum('left for the GM' in r['plan'] for r in R)
+    if cap or left: print('  over 20 mm: capped nudges %d, left for the GM %d'%(len(cap),left))
+    for r in cap:
+        ck=[c for c in C if c['host']==r['host'] and c['turn']==r['turn'] and c['phase']==r['phase']]
+        print('    %s %s: %s -> %s'%(r['frame'][:40],re.sub(r'.*?([a-z]+ [-+\d.]+ mm is over 20 mm: nudge 20 mm \w+).*',r'\1',r['plan']),r['action'][:40],ck[0]['action'][:90] if ck else 'no check'))
     print('  nudges sideways %d forward/back %d; robot ahead %d'%(sum('nudged sideways' in a for a in acts),sum('nudged forward' in a or 'nudged back' in a for a in acts),sum(r['robot_ahead']=='1' for r in R)))
     bt=[r for r in R if r.get('belt_verdict')]   # belt ahead (since 2026-12-20): the belt reading, acted on or not
     if bt: print('  belt ahead %d: read %d, nudged sideways %d; %s'%(len(bt),sum(bool(r['belt_side_mm']) for r in bt),sum(r['plan'].startswith('belt') and 'nudged sideways' in r['action'] for r in bt),', '.join(f'{k} {v}' for k,v in Counter(re.sub(r' \(.*','',r['belt_verdict']) for r in bt).most_common())))
-    for kind,pat,ref in [('side',r'(?<!belt )sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('belt side',r'belt sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('fwd',r'ahead ([\d.]+) -> ([\d.]+) mm, moved forward ([-+\d.]+) mm \(asked ([-+\d]+)\)',104)]:
+    fb=[r for r in bt if r.get('far_verdict')]   # the square beyond, when the near belt reading has nothing (PhaseCorrection.FarEnabled, 2026-12-30)
+    if fb: print('  beyond (belt ahead, square beyond readable) %d: read %d, nudged sideways %d; %s'%(len(fb),sum(bool(r['far_side_mm']) for r in fb),sum('beyond ' in r['plan'] and 'nudged sideways' in r['action'] for r in fb),', '.join(f'{k} {v}' for k,v in Counter(r['far_verdict'] for r in fb).most_common())))
+    for kind,pat,ref in [('side',r'(?<!belt )(?<!beyond )sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('belt side',r'belt sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('beyond side',r'beyond sideways ([-+\d.]+) -> ([-+\d.]+) mm, moved ([-+\d.]+) mm \(asked ([-+\d]+)\)',0),('fwd',r'ahead ([\d.]+) -> ([\d.]+) mm, moved forward ([-+\d.]+) mm \(asked ([-+\d]+)\)',104)]:
         rat=[];left=[];bad=0
         for r in C:
             m=re.search(pat,r['action'])

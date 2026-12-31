@@ -71,6 +71,73 @@ public class PhaseCorrectionTests
         Assert.Contains("left for the GM", plan.Reason);
     }
 
+    // PhaseCorrection.LargeEnabled on for one plan (it is off by default, as the settings are).
+    private static PhaseCorrection.Plan WithLarge(SeamAnalysis seams, CameraCalibration.Offset? offset = null, BoardSeams.View? board = null)
+    {
+        PhaseCorrection.LargeEnabled = true;
+        try { return PhaseCorrection.PlanFor(seams, offset, false, board); }
+        finally { PhaseCorrection.LargeEnabled = false; }
+    }
+
+    [Theory]
+    [InlineData(26, -20)]     // 26 mm right of center: 20 mm left, the rest next phase
+    [InlineData(-28.5, 20)]   // Spinbot 2026-12-30 T14 P1
+    [InlineData(35, -20)]
+    [InlineData(20, -20)]     // 20 mm and under: the whole reading, as before
+    [InlineData(12, -12)]
+    public void Large_SidewaysOver20Mm_IsNudgedCappedAt20(double side, int nudge)
+    {
+        var plan = WithLarge(Reading(0, side));
+        Assert.Equal(nudge, plan.NudgeMm);
+        if (Math.Abs(side) > 20) Assert.Contains("(capped)", plan.Reason);
+    }
+
+    [Fact]
+    public void Large_Over35Mm_IsStillLeftForTheGm()
+    {
+        var plan = WithLarge(Reading(0, 36));
+        Assert.Equal(0, plan.NudgeMm);
+        Assert.Contains("is over 35 mm: left for the GM", plan.Reason);
+    }
+
+    [Theory]
+    [InlineData(130, 20)]    // 27 mm further back than when calibrated: 20 mm forward
+    [InlineData(77, -20)]    // Hulk 2026-12-30 T06 P5: 26 mm too far forward: 20 mm back
+    [InlineData(140, 0)]     // 37 mm: left for the GM
+    public void Large_ForwardOver20Mm_IsNudgedCappedAt20(double ahead, int nudge)
+    {
+        var plan = WithLarge(WithAhead(Reading(0, 0), ahead), Offset(0, 0, aheadMm: 103));
+        Assert.Equal(nudge, plan.ForwardNudgeMm);
+    }
+
+    [Fact]
+    public void Large_NeedsATrustedReading()
+    {
+        Assert.True(WithLarge(Reading(0, 26, trusted: false)).IsNone);
+    }
+
+    [Fact]
+    public void Large_NotOnUnreadableSideSeams()
+    {
+        var plan = WithLarge(Reading(0, 26), null, Board(false, false, "side seams unreadable (left seam: Pit ahead)"));
+        Assert.True(plan.IsNone);
+    }
+
+    [Fact]
+    public void Large_NotForBeltReadings()
+    {
+        PhaseCorrection.BeltsEnabled = true;
+        try
+        {
+            var seams = Reading(0, 0, trusted: false) with { BeltSideMm = 24, BeltVerdict = "right seam" };
+            var plan = WithLarge(seams, Offset(0, 0), BeltAhead());
+            Assert.True(plan.FromBelt);
+            Assert.Equal(0, plan.NudgeMm);
+            Assert.Contains("left for the GM", plan.Reason);
+        }
+        finally { PhaseCorrection.BeltsEnabled = false; }
+    }
+
     [Fact]
     public void Heading_IsOnlyUsedWithACameraCalibration()
     {
@@ -178,6 +245,83 @@ public class PhaseCorrectionTests
         var plan = WithBelts(seams, BeltAhead(sideSeams: true));
         Assert.True(plan.IsNone);
         Assert.Equal("belt: column middle is light (+12.0 mm read; not the belt the board shows)", plan.Reason);
+    }
+
+    private static BoardSeams.View BeltAcross(bool left = true, bool right = true) =>
+        BeltAhead() with { BeyondLeft = left, BeyondRight = right };
+
+    private static PhaseCorrection.Plan WithFar(SeamAnalysis seams, BoardSeams.View board, CameraCalibration.Offset? offset = null)
+    {
+        PhaseCorrection.FarEnabled = true;
+        try { return WithBelts(seams, board, offset); }
+        finally { PhaseCorrection.FarEnabled = false; }
+    }
+
+    private static SeamAnalysis NoNearBelt(double farMm, string farVerdict) =>
+        Reading(0, 30, trusted: false) with { BeltVerdict = "no seams", FarSideMm = farMm, FarVerdict = farVerdict };
+
+    [Fact]
+    public void Far_NoNearBeltReading_NudgesSidewaysFromTheSquareBeyond()
+    {
+        var plan = WithFar(NoNearBelt(9, "pair"), BeltAcross(), Offset(0, 1.5, aheadMm: 103));
+        Assert.True(plan.FromBelt);
+        Assert.True(plan.FromFar);
+        Assert.Equal(-8, plan.NudgeMm);                 // 9 - 1.5 offset = 7.5 -> 8 left
+        Assert.Equal(7.5, plan.SideMm!.Value, 6);
+        Assert.Equal(0, plan.ForwardNudgeMm);
+        Assert.Null(plan.HeadingCorrectionDeg);
+        Assert.Equal("belt: no seams; beyond pair: sideways +7.5 mm: nudge 8 mm left", plan.Reason);
+    }
+
+    [Theory]
+    [InlineData("left seam", true, false, true)]
+    [InlineData("left seam", false, true, false)]
+    [InlineData("right seam", false, true, true)]
+    [InlineData("right seam", true, false, false)]
+    [InlineData("pair", false, true, true)]
+    public void Far_SingleSeam_OnlyOnAReadableSide(string verdict, bool left, bool right, bool acts)
+    {
+        var plan = WithFar(NoNearBelt(-10, verdict), BeltAcross(left, right));
+        Assert.Equal(acts ? 10 : 0, plan.NudgeMm);
+        Assert.Equal(acts, plan.FromFar);
+        if (!acts) Assert.Equal($"belt: no seams; beyond: {verdict} on the unreadable side", plan.Reason);
+    }
+
+    [Fact]
+    public void Far_Over20Mm_IsLeftForTheGm()
+    {
+        var plan = WithFar(NoNearBelt(-24, "pair"), BeltAcross());
+        Assert.Equal(0, plan.NudgeMm);
+        Assert.Contains("over 20 mm: left for the GM", plan.Reason);
+    }
+
+    [Fact]
+    public void Far_NotUsedWhenTheNearBeltReads()
+    {
+        var seams = NoNearBelt(15, "pair") with { BeltSideMm = 6, BeltVerdict = "pair" };
+        var plan = WithFar(seams, BeltAcross());
+        Assert.False(plan.FromFar);
+        Assert.Equal(-6, plan.NudgeMm);
+    }
+
+    [Fact]
+    public void Far_SwitchedOffOrNoReadableSide_DoesNothing()
+    {
+        var off = WithBelts(NoNearBelt(9, "pair"), BeltAcross());
+        Assert.True(off.IsNone);
+        Assert.Equal("belt: no seams", off.Reason);
+        var none = WithFar(NoNearBelt(9, "pair"), BeltAcross(false, false));
+        Assert.True(none.IsNone);
+        Assert.Equal("belt: no seams", none.Reason);
+    }
+
+    [Fact]
+    public void Far_NoFarReading_SaysWhy()
+    {
+        var seams = Reading(0, 30, trusted: false) with { BeltVerdict = "no seams", FarVerdict = "samplings disagree" };
+        var plan = WithFar(seams, BeltAcross());
+        Assert.True(plan.IsNone);
+        Assert.Equal("belt: no seams; beyond: samplings disagree", plan.Reason);
     }
 
     [Fact]

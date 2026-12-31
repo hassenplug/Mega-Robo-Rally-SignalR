@@ -172,8 +172,9 @@ namespace MRR.Devices
                     saved = true;
                 }
 
-                // With a belt ahead the belt reading is made (and logged) whether or not it is acted on.
-                var seams = SeamDetector.Analyze(image, belt: view?.BeltAhead == true);
+                // With a belt ahead the belt reading is made (and logged) whether or not it is acted on, and so is
+                // the one over the square beyond when the board says a seam of it can be read.
+                var seams = SeamDetector.Analyze(image, belt: view?.BeltAhead == true, beyond: Beyond(view));
                 var offset = PhaseCorrection.OffsetFor(connection.Hostname);
                 bool onBoard = state?.IsOnBoard == true;
                 bool ahead = state != null && RobotAhead(state, states);
@@ -239,9 +240,19 @@ namespace MRR.Devices
             var file = $"T{turn:00}_P{phase}_{Safe(player.Name)}_{Safe(connection.Hostname)}_{DateTime.Now:HHmmss_fff}_check.jpg";
             if (Enabled) await File.WriteAllBytesAsync(Path.Combine(ImageDirectory, file), image);
 
-            var after = SeamDetector.Analyze(image, belt: plan.FromBelt || view?.BeltAhead == true);
+            var after = SeamDetector.Analyze(image, belt: plan.FromBelt || view?.BeltAhead == true, beyond: Beyond(view));
             var parts = new List<string>();
-            if (plan.FromBelt)
+            if (plan.FromFar)
+            {
+                // A nudge from the reading over the square beyond is checked with that reading.
+                if (plan.SideMm is double b && after.FarSideMm is double a)
+                {
+                    a -= offset?.SideMm ?? 0;
+                    parts.Add($"beyond sideways {b:+0.0;-0.0} -> {a:+0.0;-0.0} mm, moved {a - b:+0.0;-0.0} mm (asked {plan.NudgeMm:+0;-0})");
+                }
+                else parts.Add("beyond: " + (after.FarVerdict ?? "not read"));
+            }
+            else if (plan.FromBelt)
             {
                 // A nudge from the belt reading is checked with the belt reading (plan.SideMm is already offset).
                 if (plan.SideMm is double b && after.BeltSideMm is double a)
@@ -265,6 +276,8 @@ namespace MRR.Devices
             Log(turn, phase, player, connection.Hostname, Enabled ? file : "", after, offset, false, null, action, view);
         }
 
+        private static bool Beyond(BoardSeams.View? view) => view is { BeltAhead: true } && (view.BeyondLeft || view.BeyondRight);
+
         /// <summary>Another robot on the board stands in the square this robot faces.</summary>
         public static bool RobotAhead(PlayerState robot, IEnumerable<PlayerState> all)
         {
@@ -278,7 +291,7 @@ namespace MRR.Devices
             "offset_yaw_deg,offset_side_mm,robot_ahead,nudge_mm,heading_correction_deg,plan,action," +
             "ahead_mm,offset_ahead_mm,forward_nudge_mm," +
             "board_id,x,y,facing,sq_ahead,sq_ahead_left,sq_ahead_right,sq_ahead2,board_check," +
-            "belt_side_mm,belt_verdict,belt_centre";
+            "belt_side_mm,belt_verdict,belt_centre,far_side_mm,far_verdict";
         private static bool _logChecked;
 
         private static void Log(int turn, int phase, Player player, string? host, string file, SeamAnalysis seams,
@@ -298,7 +311,8 @@ namespace MRR.Devices
                     view?.BoardId.ToString(inv) ?? "", view?.X.ToString(inv) ?? "", view?.Y.ToString(inv) ?? "",
                     view?.Facing.ToString() ?? "", view?.Ahead ?? "", view?.AheadLeft ?? "", view?.AheadRight ?? "",
                     view?.Ahead2 ?? "", Q(view?.Reason ?? ""),
-                    F(seams.BeltSideMm, "F1"), seams.BeltVerdict == null ? "" : Q(seams.BeltVerdict), F(seams.BeltCentre, "F2"));
+                    F(seams.BeltSideMm, "F1"), seams.BeltVerdict == null ? "" : Q(seams.BeltVerdict), F(seams.BeltCentre, "F2"),
+                    F(seams.FarSideMm, "F1"), seams.FarVerdict == null ? "" : Q(seams.FarVerdict));
                 lock (_logLock)
                 {
                     Directory.CreateDirectory(ImageDirectory);

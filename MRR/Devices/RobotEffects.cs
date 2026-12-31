@@ -56,13 +56,17 @@ namespace MRR.Devices
                     if (cmd.Value <= 0) return null; // negative = repair
                     return new List<Step>
                     {
-                        new Snd("crash"),
+                        new Snd("huah"),
                         All(255, 0, 0), new Wait(120), Off(), new Wait(100),
                         All(255, 0, 0), new Wait(120), Off(),
                     };
 
                 case SquareAction.BlockDirection: // ran (or was pushed) into a wall: rest of the move is canceled
-                    return new List<Step> { new Snd("crash") };
+                    return new List<Step>
+                    {
+                        new Snd("crash"),
+                        All(255, 0, 0), new Wait(120), Off(),
+                    };
 
                 case SquareAction.Flag:
                 case SquareAction.TouchFlag:

@@ -4,7 +4,7 @@
 // MRR is not changed. Output: one CSV line per frame, in input order. Lines are "slope:a:votes:inlier" joined
 // with ';' (x = a + slope * (y - 159.5) in the 320x240 half frame; slope = dx/dy, the ratio SideMm uses).
 // The last three columns are the game's belt reading (SeamDetector.Analyze with belt: true) for every frame,
-// belt ahead or not ("Belt reading").
+// belt ahead or not ("Belt reading"); then the same reading over the square beyond (beyond: true, 2026-12-30).
 // --time N: instead, the mean time of Analyze without and with the belt reading over the first N frames, one thread.
 using MRR; using System.Globalization; using System.Reflection;
 var inv = CultureInfo.InvariantCulture;
@@ -48,16 +48,17 @@ Parallel.For(0, paths.Count, new ParallelOptions { MaxDegreeOfParallelism = 3 },
     try
     {
         var bytes = File.ReadAllBytes(paths[i]);
-        var a = SeamDetector.Analyze(bytes, belt: true);
+        var a = SeamDetector.Analyze(bytes, belt: true, beyond: true);
         var luma = (int[])fullLuma.Invoke(null, [bytes])!;
         outLines[i] = string.Join(",", Path.GetFileName(paths[i]), a.Trusted ? "1" : "0", "\"" + a.Verdict.Replace("\"", "'") + "\"",
             F(a.LeftSlope), F(a.RightSlope), F(a.CameraHeightMm, "F2"), F(a.SideMm, "F2"), F(a.HasVanishingPoint ? a.YawDeg : null, "F2"),
             F(a.VanishingX), F(a.VanishingY), F(a.AheadMm, "F1"), Sampling(luma, 0), Sampling(luma, 1),
-            F(a.BeltSideMm, "F2"), "\"" + (a.BeltVerdict ?? "") + "\"", F(a.BeltCentre, "F3"));
+            F(a.BeltSideMm, "F2"), "\"" + (a.BeltVerdict ?? "") + "\"", F(a.BeltCentre, "F3"),
+            F(a.FarSideMm, "F2"), "\"" + (a.FarVerdict ?? "") + "\"");
     }
     catch (Exception ex) { outLines[i] = $"{Path.GetFileName(paths[i])},error,\"{ex.Message.Replace("\"", "'")}\""; }
     int n = Interlocked.Increment(ref done);
     if (n % 200 == 0) Console.Error.WriteLine($"{n}/{paths.Count}");
 });
-Console.WriteLine("file,trusted,verdict,left_slope,right_slope,height_mm,side_mm,yaw_deg,vx,vy,ahead_mm,vx0,vy0,lines0,vx1,vy1,lines1,belt_side_mm,belt_verdict,belt_centre");
+Console.WriteLine("file,trusted,verdict,left_slope,right_slope,height_mm,side_mm,yaw_deg,vx,vy,ahead_mm,vx0,vy0,lines0,vx1,vy1,lines1,belt_side_mm,belt_verdict,belt_centre,far_side_mm,far_verdict");
 foreach (var o in outLines) Console.WriteLine(o);

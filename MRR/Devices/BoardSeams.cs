@@ -63,10 +63,13 @@ namespace MRR.Devices
         /// board edge. SideSeams: the two seams along the square ahead can be read (sideways, heading,
         /// and the camera height forward needs). CrossSeam: so can the one across its far edge (forward).
         /// BeltAhead: the square ahead is a belt, so sideways can be read the belt way (SeamDetector,
-        /// PhaseCorrection.BeltsEnabled).
+        /// PhaseCorrection.BeltsEnabled). BeyondLeft/BeyondRight: the left/right seam of the square beyond
+        /// (Ahead2) can be read, for the belt reading over that square when a belt's band hides the seams of the
+        /// square ahead (PhaseCorrection.FarEnabled).
         /// </summary>
         public record View(int BoardId, int X, int Y, Direction Facing, string Ahead, string AheadLeft,
-            string AheadRight, string Ahead2, bool SideSeams, bool CrossSeam, string Reason, bool BeltAhead = false);
+            string AheadRight, string Ahead2, bool SideSeams, bool CrossSeam, string Reason, bool BeltAhead = false,
+            bool BeyondLeft = false, bool BeyondRight = false);
 
         /// <summary>Conveyor belts of every kind: normal, fast and water; straight, turns and merges.</summary>
         public static bool IsBelt(SquareType type) =>
@@ -102,9 +105,18 @@ namespace MRR.Devices
             string reason = side != null ? $"side seams unreadable ({side})"
                 : cross != null ? $"far seam unreadable ({cross})"
                 : "seams readable";
+            // The column seams carry on into the square beyond; as for the square ahead, past the board edge beside
+            // it counts as light.
+            bool beyondLeft = false, beyondRight = false;
+            if (ahead2 != null)
+            {
+                var beyondPos = aheadPos.CalcNewLocation(1);
+                beyondLeft = Blocker("beyond left seam", ahead2, left, Neighbor(board, beyondPos, left), wallHides: false) == null;
+                beyondRight = Blocker("beyond right seam", ahead2, right, Neighbor(board, beyondPos, right), wallHides: false) == null;
+            }
             return new View(boardId, position.X, position.Y, facing, Describe(ahead), Describe(aheadLeft),
                 Describe(aheadRight), Describe(ahead2), side == null, side == null && cross == null, reason,
-                ahead != null && IsBelt(ahead.Type));
+                ahead != null && IsBelt(ahead.Type), beyondLeft, beyondRight);
         }
 
         /// <summary>True if the edge of <paramref name="square"/> facing <paramref name="side"/> is light.</summary>

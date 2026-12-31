@@ -236,6 +236,25 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
   - None was in the wrong square.
   - The game's own verdicts (guard rejects, "seams on one side only" repeated, "left for the GM") flagged
     each case. Recommended: show them per robot on the GM screen. See the plan's "Tile check".
+- **Played 2026-12-30 (board 17, 21 turns, movement code unchanged): the same level as 12-28.**
+  - Sideways median 3.2 mm, p90 9.6; belt checks ratio 1.00; none the wrong way.
+  - 6 trusted readings over 20 mm on readable squares were left for the GM. Spinbot (AIM-426E8118) went from
+    -21 to -28.5 mm over two turns.
+  - AIM-3A8A8B18 was fine this time.
+  - A GM warning built from the game's verdicts would fire about every other turn, so it is too noisy.
+  - **Next, in order:**
+    1. ~~Nudge trusted over-20 readings on readable squares, capped at 20 mm.~~ **Built 2026-12-30, not yet
+       played:** `PhaseCorrection.LargeEnabled` (`GridAlignment:PhaseCorrectionLarge`, true in appsettings.json)
+       nudges trusted two-seam readings of 20-35 mm by 20 mm; over 35 mm and belt readings are still left for
+       the GM. 343 tests pass. **Played 2026-12-30 evening:** 5 capped nudges, moved 18.4-24.5 mm for 20,
+       none the wrong way; no robot read over 20 mm twice running. See the plan's "Game 2026-12-30 evening".
+    2. ~~The across-belt fallback ("Across prototype").~~ **Built 2026-12-30, not yet played:**
+       `PhaseCorrection.FarEnabled` (`GridAlignment:PhaseCorrectionBeltsFar`, true in appsettings.json): when a
+       belt is ahead and the belt reading has nothing, nudge sideways from the square beyond. Matches the
+       prototype (p99 0.35 mm); would have added about one nudge a turn on 12-28/12-30. 356 tests pass. See the
+       plan's "Across-belt fallback".
+    3. Forward nudges on belt squares when the far seam is readable (Hulk 12-28 T08: 27 mm forward for 3
+       phases).
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.
 
 **Align is on by default** since 2026-12-07 (`GridAlignment:PhaseCorrection: true`, also the fallback in `Program.cs` and `PhaseCorrection.Enabled`); the GM menu button still turns it off for a game.

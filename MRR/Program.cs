@@ -51,6 +51,8 @@ MRR.Devices.PhaseCorrection.ForwardEnabled = app.Configuration.GetValue("GridAli
 MRR.Devices.PhaseCorrection.UseCalibration = app.Configuration.GetValue("GridAlignment:UseCameraCalibration", false);
 MRR.Devices.PhaseCorrection.BoardCheckEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionBoardCheck", true);
 MRR.Devices.PhaseCorrection.BeltsEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionBelts", false);
+MRR.Devices.PhaseCorrection.LargeEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionLarge", false);
+MRR.Devices.PhaseCorrection.FarEnabled = app.Configuration.GetValue("GridAlignment:PhaseCorrectionBeltsFar", false);
 MRR.Devices.RobotConnection.CompensateDriveHeading = app.Configuration.GetValue("Movement:CompensateDriveHeading", true);
 MRR.Devices.MoveLog.Enabled = app.Configuration.GetValue("Movement:LogMoves", true);
 MRR.Devices.RobotConnection.TurnTrimRightDeg = app.Configuration.GetValue("Movement:TurnTrimRightDeg", 0.45);
@@ -135,7 +137,7 @@ app.MapGet("/api/settings/robot-screen", (bool enabled, GameController gameContr
 
 // Correction once per phase from the end-of-phase frames (MRR.Devices.PhaseCorrection; the GM
 // menu's "Align" button). Without ?enabled it just reports the current setting.
-app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward, bool? boardCheck, bool? belts) =>
+app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward, bool? boardCheck, bool? belts, bool? large, bool? far) =>
 {
     if (enabled is bool on)
     {
@@ -157,12 +159,24 @@ app.MapGet("/api/settings/phase-correction", (bool? enabled, bool? forward, bool
         MRR.Devices.PhaseCorrection.BeltsEnabled = bt;
         Console.WriteLine($"PhaseCorrection belts set to {bt}");
     }
+    if (large is bool lg)
+    {
+        MRR.Devices.PhaseCorrection.LargeEnabled = lg;
+        Console.WriteLine($"PhaseCorrection large readings set to {lg}");
+    }
+    if (far is bool fr)
+    {
+        MRR.Devices.PhaseCorrection.FarEnabled = fr;
+        Console.WriteLine($"PhaseCorrection belts read beyond set to {fr}");
+    }
     return Results.Ok(new
     {
         phaseCorrection = MRR.Devices.PhaseCorrection.Enabled,
         forward = MRR.Devices.PhaseCorrection.ForwardEnabled,
         boardCheck = MRR.Devices.PhaseCorrection.BoardCheckEnabled,
         belts = MRR.Devices.PhaseCorrection.BeltsEnabled,
+        large = MRR.Devices.PhaseCorrection.LargeEnabled,
+        far = MRR.Devices.PhaseCorrection.FarEnabled,
         capturePhaseFrames = MRR.Devices.PhaseFrames.Enabled,
     });
 });

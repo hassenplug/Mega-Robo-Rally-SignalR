@@ -14,9 +14,15 @@ the wrong way ("Game 2026-12-22"). Played again 2026-12-23 with nothing changed:
 wrong way, but camera yaw larger and leaning clockwise on every robot ("Game 2026-12-23"). Played 2026-12-28 (42 turns): the best yet, sideways p90 9.1 mm and steady all game; one robot body
 (AIM-3A8A8B18) gives most readings over 20 mm, which are only logged ("Game 2026-12-28"). An offline tile check that night found no robot in a
 different square from the game's, but 5 robots far off within theirs on belt squares, for up to 3 phases ("Tile
-check"). An offline
+check"). Played 2026-12-30 (21 turns): the same level (sideways p90 9.6 mm); 6 trusted readings over 20 mm
+were left for the GM ("Game 2026-12-30"). Built the same day, not yet played: those readings (20-35 mm,
+trusted, two-seam) now get a nudge capped at 20 mm ("Capped nudge"). Played that evening: all 5 capped nudges
+moved 18.4-24.5 mm, none the wrong way, and no offset over 20 mm lasted to the next picture ("Game 2026-12-30
+evening"). An offline
 prototype then read belts across the view from the square
-beyond: within about 2 mm at p90, adding about one nudge a turn ("Across prototype"); not built. Steps 4-6 are
+beyond: within about 2 mm at p90, adding about one nudge a turn ("Across prototype"). Built into the game 2026-12-30 as a fallback when
+the belt reading has nothing; it matches the prototype (p99 0.35 mm); not yet played ("Across-belt
+fallback"). Steps 4-6 are
 a plan for the rest.** Follows [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md)
 Phase 3 (the camera correction once per phase) and the game reviews in
 [ROBOT_MOVEMENT_HANDOFF.md](ROBOT_MOVEMENT_HANDOFF.md).
@@ -915,6 +921,124 @@ programming (state 4).
     top edge is taken for a seam. The board check blocks those squares anyway.
 - **Not movement:** at 20:41 the server log shows `[CPU 6] applying a program failed: Record has changed since
   last read in table 'MoveCards'` during programming (a DB concurrency error).
+
+### Game 2026-12-30 evening, board 17: first game with the capped nudge
+
+19:09-20:23, 20 turns, 602 end-of-phase pictures. The capped nudge was deployed at 18:51; nothing else in the
+movement code changed, and the board layout was the same.
+`game_review.py "12-30b=2026-12-30 19:05..2026-12-30 20:30"`. Server log saved as
+`/home/mrr/images/phase/server-log-20261230-evening.txt`.
+
+- **The capped nudge works.** 5 readings of 20.1-27.8 mm were nudged 20 mm. Only one reading over 20 mm was left
+  for the GM: a belt reading (T09 P2 Trundlebot, -21.7 mm), as designed.
+
+  | Picture | Reading | Moved (asked 20) | Check after |
+  |---|---|---|---|
+  | T02 P5 Twitch | sideways -27.4 | +20.3 | -7.1 |
+  | T07 P4 Trundlebot | forward +20.2 | +20.4 | 103.8 mm ahead (centred) |
+  | T13 P4 Trundlebot | sideways -26.2 | +24.5 | -1.7 |
+  | T16 P1 Spinbot | sideways -20.1 | +18.4 | -1.7 |
+  | T19 P3 Hulk X90 | forward +27.8 | +20.0 | +7.8 |
+
+  - None went the wrong way.
+  - Where the next picture had the same facing, the robot was within 5.3 mm (T07 P5, T16 P2, T19 P4).
+  - No robot read over 20 mm in two pictures running (12-30 afternoon: Spinbot -21 then -28.5).
+- **Overall, as before:**
+  - Sideways median 3.0 mm, p90 9.3, 6 over 20 (2.0%). The over-20 count is taken before the nudges, so it
+    doesn't fall.
+  - Forward median 3.2, p90 9.7. Camera yaw p90 1.46°.
+  - Belt checks ratio 1.03, sideways checks 1.05, forward checks 1.02; no misses.
+  - Turns |p90| 1.21-1.36°. IMU creep about 0.
+- Two robots were named Hulk X90 (AIM-12598D18 and AIM-3A8A8B18). The uncalibrated body AIM-1A5E7918 played
+  as Trundlebot. Camera calibration is off in appsettings.json (`UseCameraCalibration` false), so a missing
+  calibration doesn't matter.
+
+### Across-belt fallback: built 2026-12-30, not yet played
+
+The across prototype ("Across prototype", below) is now in the game, behind `PhaseCorrection.FarEnabled`
+(setting `GridAlignment:PhaseCorrectionBeltsFar`, true in appsettings.json; `/api/settings/phase-correction?far=`;
+needs the belt reading on).
+
+- **When:** a belt is ahead and the belt reading over the square ahead has nothing (typically a belt across the
+  view, whose band hides the column seams there).
+- **The reading:** `SeamDetector.Analyze(..., beyond: true)` runs the same belt reading over the rows of the
+  square beyond (110-175 mm from the camera), without the column-middle guard. Results: `FarSideMm`,
+  `FarVerdict`. It is made only when the board says a side of the square beyond is readable.
+- **The board:** `BoardSeams.View.BeyondLeft/BeyondRight` say whether the side seams of the square two ahead
+  are readable (that square and its neighbour light on that seam; walls do not hide them). No square beyond
+  (board edge) means neither.
+- **What it acts on:** a pair a square apart if either side is readable, or a single seam on a readable side.
+  Sideways only, the same 5 mm threshold, and over 20 mm is left for the GM. The plan reads e.g.
+  `belt: no seams; beyond pair: sideways +7.5 mm: nudge 8 mm left`. The check after the nudge uses the same
+  reading: `beyond sideways +7.5 -> +0.4 mm, moved -7.1 mm (asked -8)`.
+- **Log:** two new `phase-log.csv` columns, `far_side_mm,far_verdict` (so the log rotates once).
+  `game_review.py` prints a "beyond" line (read, nudged, by verdict) and a "beyond side" row of checks.
+- **Parity with the prototype** (12-28 and 12-30 frames, `oneseam` now writes the far columns): of 1,267
+  belt-ahead frames both read 834, the method agrees on 833, |C# - prototype| p90 0.00 mm, p99 0.35, max 1.13;
+  5 frames read by only one of the two, all at the "a square apart" limit.
+- **What it would have done on those two days** (about 83 turns): of 1,028 end-of-phase belt-ahead pictures,
+  the near belt reading read 578; of the rest, 174 had a usable far reading: 82 within 5 mm, 82 nudges of
+  5-20 mm, 10 over 20 mm left for the GM. About one more nudge a turn, as the prototype found.
+- **Tests:** 13 new (3 in `BoardSeamsTests`, 10 in `PhaseCorrectionTests`); all 356 pass.
+- **Next game:** do the "beyond side" checks move by about what was asked, and none the wrong way? Is the next
+  picture within about 10 mm?
+
+### Capped nudge for readings over 20 mm: built 2026-12-30, played that evening (above)
+
+Until now, any reading over 20 mm was logged as "left for the GM", which only reached the logs, and the offset
+stayed (see "Game 2026-12-30"). Now `PhaseCorrection.LargeEnabled` (setting `GridAlignment:PhaseCorrectionLarge`,
+true in appsettings.json; `/api/settings/phase-correction?large=`) handles them:
+
+- **What gets nudged:** a trusted two-seam reading of 20-35 mm (`MaxLargeReadingMm`), sideways or forward. The
+  usual checks still apply: no robot ahead, and the board check says the seams can be read.
+- **The cap:** the robot is nudged 20 mm toward the centre. The check picture after it, and the next phase's
+  picture, take out the rest.
+- **Still left for the GM:**
+  - over 35 mm, where the seams could be the next column's or row's (trusted readings on board 17 went up to
+    35.4 mm);
+  - belt readings over 20 mm, because one seam read that far off may be the next column's.
+- **Log:** the plan reads e.g. `sideways -28.5 mm is over 20 mm: nudge 20 mm right (capped)`.
+  `game_review.py` prints "over 20 mm: capped nudges N, left for the GM M", and each capped nudge with its
+  check.
+- **Tests:** 13 new in `PhaseCorrectionTests` (cap, 35 mm limit, forward, untrusted, unreadable side seams,
+  belts); all 343 pass.
+- **Next game:** do the capped nudges' checks move about 20 mm? Is the robot within 15 mm at the next picture?
+  Did any go the wrong way?
+
+### Game 2026-12-30, board 17: same level as 12-28
+
+17:21-18:27, 21 turns, 630 end-of-phase pictures. Same board layout. The server was redeployed at 17:31 (after
+turn 2) with UI and robot-effect changes (wall crash); the movement code is unchanged.
+`game_review.py "12-30=2026-12-30 17:15..2026-12-30 18:30"`. Server log saved as
+`/home/mrr/images/phase/server-log-20261230.txt`.
+
+- **About the same as 12-28.**
+  - Sideways: median 3.2 mm, p90 9.6, 4 over 20 mm (1.4%). 12-28: 2.8 / 9.1 / 0.9%.
+  - Forward: median 3.6 mm, p90 11.4. Camera yaw: median 0.46°, p90 1.42°.
+  - Turns: |p90| 1.25-1.50° for ±90° and 1.92° for 180° (24 turns).
+- **Nudges are accurate.** 130 sideways (61 from belts) and 72 forward/back, about 9.6 a turn. None went the
+  wrong way.
+  - 58 belt checks: ratio median 1.00 (p10 0.75, p90 1.12).
+  - 64 two-seam sideways checks: 1.03.
+  - 64 forward checks: 1.00.
+  - Two forward checks overshot. T20 P3 Twitch was asked -18 mm and moved -31.5. T07 P5 Hulk was asked -5
+    and moved -16.4, but its check read a camera height of 43.5 mm against 48.1, so that check may be a
+    misread.
+- **AIM-3A8A8B18 was fine this time** (Smashbot: sideways p90 9.7 mm, none over 20). The "one bad body" pattern
+  from 12-12 to 12-28 did not hold. This time Spinbot (AIM-426E8118) had 3 of the 4 sideways readings over 20.
+  T13 P2 read -21.0 mm and T14 P1 -28.5, both trusted on readable squares, both "left for the GM", so the
+  offset stayed and grew.
+- **Over 20 mm, trusted, on readable squares: 6 pictures** (sideways or forward), all left for the GM:
+  - T06 P5 Hulk, forward -26.1;
+  - T09 P3 Smashbot, sideways -20.0;
+  - T13 P2 and T14 P1 Spinbot, sideways -21.0 and -28.5;
+  - T17 P5 Twitch, sideways +21.1 and forward -23.0;
+  - T20 P4 Hammerbot, forward -23.3.
+
+  12-12 to 12-28: 42 such readings, and where a later picture showed the same robot, 9 of 14 were still there.
+- **A GM warning would be too noisy.** "Two or more phases running with nothing done and a sign (left for the
+  GM, guard reject, seams on one side only)" fires 13 times in 21 turns (28 in 42 on 12-28), most of them
+  harmless. Acting on the trusted over-20 readings is the better fix (see the handoff's next steps).
 
 ### Tile check, 2026-12-28 (offline, the 12-28 pictures)
 

@@ -40,6 +40,36 @@ public class BoardSeamsTests
     }
 
     [Fact]
+    public void BeltAcrossAhead_BeyondSidesReadable()
+    {
+        var board = PlainBoard();
+        Set(board, 2, 2, SquareType.NormalBelt, Direction.Right);  // a belt across the view
+        var view = LookUp(board);
+        Assert.True(view.BeltAhead);
+        Assert.True(view.BeyondLeft);                               // the square beyond (2,1) is plain
+        Assert.True(view.BeyondRight);
+    }
+
+    [Fact]
+    public void BeyondSide_BesideAPit_IsNotReadable()
+    {
+        var board = PlainBoard();
+        Set(board, 2, 2, SquareType.NormalBelt, Direction.Right);
+        Set(board, 1, 1, SquareType.Pit, Direction.None);           // beside the square beyond, on the left
+        var view = LookUp(board);
+        Assert.False(view.BeyondLeft);
+        Assert.True(view.BeyondRight);
+    }
+
+    [Fact]
+    public void NoSquareBeyond_NeitherSideReadable()
+    {
+        var view = LookUp(PlainBoard(), y: 1);                      // ahead is row 0, beyond is off the board
+        Assert.False(view.BeyondLeft);
+        Assert.False(view.BeyondRight);
+    }
+
+    [Fact]
     public void BeltAheadRunningAway_SidesReadable_FarSeamNot()
     {
         var board = PlainBoard();

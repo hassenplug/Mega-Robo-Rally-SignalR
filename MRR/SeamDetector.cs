@@ -80,6 +80,16 @@ public record SeamAnalysis
     /// of the floor's light level (a belt's black band reads about 0.4, a plain tile about 0.94). Null when not read.
     /// </summary>
     public double? BeltCentre { get; init; }
+
+    /// <summary>
+    /// Sideways from the belt reading over the square beyond (SeamDetector.Analyze with beyond: true): for a belt
+    /// across the view, whose black band hides the column seams of the square ahead, the seams carry on into the
+    /// square beyond. Same sign as SideMm. Null when not asked for or not read; FarVerdict says which.
+    /// </summary>
+    public double? FarSideMm { get; init; }
+
+    /// <summary>How FarSideMm was read ("pair", "left seam", "right seam") or why it wasn't; null when not asked for.</summary>
+    public string? FarVerdict { get; init; }
 }
 
 public static class SeamDetector
@@ -156,9 +166,17 @@ public static class SeamDetector
     // (p99 0.79), plain ones 0.94 (p5 0.87). In 7 games 2 of 244 sideways nudges came from such frames.
     private const double BeltCentreMm = 15;
     public const double BeltCentreDark = 0.75;
+    // The square beyond (BOARD_AWARE_ALIGNMENT_DESIGN.md, "Across prototype", tools/movement_review/across_proto.py):
+    // its near seam is ~104 mm from the camera, its far one ~180. Offline, the reading over these rows agreed with
+    // the two-seam reading within 1.3 mm at p90 on plain squares, and 1.6 mm (both sides of the square beyond
+    // readable) / 2.6 mm (one side) on belt pictures the detector trusted. No column-middle guard: the square
+    // beyond is often another belt (dark middle) or a plain tile (light), both as they should be.
+    private const double BeyondNearMm = 110, BeyondFarMm = 175;
 
     /// <param name="belt">Also read sideways the belt way (BeltSideMm): for a belt in the square ahead.</param>
-    public static SeamAnalysis Analyze(byte[] imageData, bool belt = false)
+    /// <param name="beyond">Also read sideways the belt way over the square beyond (FarSideMm): for a belt
+    /// whose band hides the seams of the square ahead.</param>
+    public static SeamAnalysis Analyze(byte[] imageData, bool belt = false, bool beyond = false)
     {
         try
         {
@@ -174,9 +192,11 @@ public static class SeamDetector
                 var b = second.Value.Analysis;
                 result = TwoSamplings(a, b, luma);
             }
-            if (!belt) return result;
+            if (!belt && !beyond) return result;
             second ??= AnalyzeHalf(Half(luma, 1));
-            return WithBelt(result, g0, la, second.Value.Lines);
+            if (belt) result = WithBelt(result, g0, la, second.Value.Lines);
+            if (beyond) result = WithFar(result, g0, la, second.Value.Lines);
+            return result;
         }
         catch (Exception ex)
         {
@@ -210,8 +230,8 @@ public static class SeamDetector
     private static SeamAnalysis WithBelt(SeamAnalysis a, float[] g0, Sampling? s0, Sampling? s1)
     {
         if (s0 == null || s1 == null) return a with { BeltVerdict = "no vanishing point" };
-        var (v0, m0) = BeltSide(g0, s0);
-        var (v1, m1) = BeltSide(g0, s1);
+        var (v0, m0) = BeltSide(g0, s0, BeltNearMm, BeltFarMm);
+        var (v1, m1) = BeltSide(g0, s1, BeltNearMm, BeltFarMm);
         if (v0 is not double x0) return a with { BeltVerdict = m0 };
         if (v1 is not double x1) return a with { BeltVerdict = m1 };
         if (Math.Abs(x0 - x1) > MaxSelfCheckSideMm) return a with { BeltVerdict = "samplings disagree" };
@@ -223,11 +243,24 @@ public static class SeamDetector
         return a with { BeltSideMm = side, BeltVerdict = method, BeltCentre = centre };
     }
 
-    // The rows of the square ahead in the 320x240 frame, for a vanishing point at row vy.
-    private static (int First, int Last) BeltRows(double vy)
+    // The belt reading over the square beyond: as WithBelt, without the guard.
+    private static SeamAnalysis WithFar(SeamAnalysis a, float[] g0, Sampling? s0, Sampling? s1)
+    {
+        if (s0 == null || s1 == null) return a with { FarVerdict = "no vanishing point" };
+        var (v0, m0) = BeltSide(g0, s0, BeyondNearMm, BeyondFarMm);
+        var (v1, m1) = BeltSide(g0, s1, BeyondNearMm, BeyondFarMm);
+        if (v0 is not double x0) return a with { FarVerdict = m0 };
+        if (v1 is not double x1) return a with { FarVerdict = m1 };
+        if (Math.Abs(x0 - x1) > MaxSelfCheckSideMm) return a with { FarVerdict = "samplings disagree" };
+        string method = m0 == m1 ? m0 : m0 == "pair" || m1 == "pair" ? "pair" : m0;
+        return a with { FarSideMm = (x0 + x1) / 2, FarVerdict = method };
+    }
+
+    // The rows from `near` to `far` mm from the camera in the 320x240 frame, for a vanishing point at row vy.
+    private static (int First, int Last) BeltRows(double vy, double near = BeltNearMm, double far = BeltFarMm)
     {
         double h = BeltCameraHeightMm, f = FocalPx / 2;
-        return (Math.Max(Top, (int)(vy + f * h / BeltFarMm)), Math.Min(H - 1, (int)(vy + f * h / BeltNearMm)));
+        return (Math.Max(Top, (int)(vy + f * h / far)), Math.Min(H - 1, (int)(vy + f * h / near)));
     }
 
     // The floor's light level: BeltLightPercentile of every other pixel in those rows.
@@ -240,11 +273,12 @@ public static class SeamDetector
         return band[(int)(BeltLightPercentile * (band.Count - 1))];
     }
 
-    // One sampling: (sideways mm, method) from the lines light on both sides, or (null, why).
-    private static (double? Side, string Method) BeltSide(float[] g, Sampling s)
+    // One sampling: (sideways mm, method) from the lines light on both sides over the rows `near`-`far` mm from
+    // the camera, or (null, why).
+    private static (double? Side, string Method) BeltSide(float[] g, Sampling s, double near, double far)
     {
         double h = BeltCameraHeightMm, ownMax = SquareMm / BeltCameraHeightMm, d = BeltMarginMm / h;
-        var (y0, y1) = BeltRows(s.Vy);
+        var (y0, y1) = BeltRows(s.Vy, near, far);
         int rows = y1 - y0 + 1;
         // Lines of the robot's own column (|X| < a square), each classified by the floor beside it.
         var own = s.Lines.Where(l => Math.Abs(l.Slope) > ColumnSlopeMin && Math.Abs(l.Slope) < ownMax).ToList();
