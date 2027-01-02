@@ -190,9 +190,9 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
 
     <!-- Right pane. Display > Game Control: the start-game picker (shown automatically while no
          game is running, gamestate 25). Otherwise:
-         F/E/C view: the program panel (index.html's showProgramTemplate, minus its gmtable) for
+         F/E/C view: the program panel (like index.html's #showprogram, minus its gmtable) for
          the robot picked by tapping its button -- js/loadrobots.js's showplayerprogram() fills it.
-         Off view: one button per robot with a pending PlayerMsg, and a direction row per
+         Off and Robots views: one button per robot with a pending PlayerMsg, and a direction row per
          robot whose direction isn't locked yet. -->
     <div id="buttonPane">
         <!-- Robot message timing, toggled from the menu (toggleTiming). Times are ms, avg / max. -->
@@ -259,7 +259,7 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
         <div id="resultsPanel" style="display:none;">
             <div id="resultsBody" style="color:#606060;">Loading results...</div>
         </div>
-        <!-- Player message and direction buttons, every robot's: only shown in the Display > Off view. -->
+        <!-- Player message and direction buttons, every robot's: shown in the Display > Off and Robots views. -->
         <div id="batteryButtons">
             <div id="playerButtons"></div>
             <div id="directionButtons"></div>
@@ -307,6 +307,7 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
                 <!-- Display > Shut Down. -->
                 <tr id="extrasRow" style="display: none;">
                     <td colspan="5" align="center">
+                        <div id="shutDownSpam"></div>
                         <button id="shutDownBtn" class="button" style="width:auto; margin:6px 0;" onclick="toggleShutDown();">Shut Down</button>
                     </td>
                 </tr>
@@ -314,8 +315,8 @@ html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; back
                     <td colspan="5" align="left">Shut Down can only be chosen while programming.</td>
                 </tr>
                 </tbody>
-                <!-- Show My Deck: the card/Spam count, deck, discard pile and last hand, in place
-                     of the program cards (renderDeckView() in js/loadrobots.js). -->
+                <!-- Show My Deck: the card/Spam count, deck, discard pile and last hand, under
+                     the program cards (renderDeckView() in js/loadrobots.js). -->
                 <tbody id="deckBody" style="display: none;"></tbody>
                 <tbody>
                 <tr id="shutDownRow" style="display: none;">
@@ -368,7 +369,7 @@ function buildPlayerRows(robots) {
 //   off         F/E/C | status      -- player buttons
 //   spam        F/E/C | status      -- Show My Deck + the picked robot's own message / direction buttons
 //   shutdown    Sit Out | status    -- Shut Down panel + Computer Player
-//   robots      location | battery  -- tapping a robot picks its AIM base
+//   robots      location | battery  -- player buttons, as in Off; tapping a robot picks its AIM base
 //   gamecontrol facing | Align      -- the start-game / game control panel
 //   flags, robotselect: F/E/C | status with their own panels.
 // (index.html's 'program' view isn't offered here.)
@@ -526,6 +527,8 @@ var viewBeforeGameControl = 'off';
 // in GAME_ONLY_VIEWS only while one is.
 var GAME_ONLY_VIEWS = ['shutdown', 'spam'];
 
+function isPlaying(gamestate) { return gamestate >= 2 && gamestate !== 25; }
+
 function followGameRunning(gamestate) {
     var stopped = gamestate === 25;
     var selecting = gamestate === 1;
@@ -550,6 +553,9 @@ function followGameRunning(gamestate) {
     // Never leave a robot view showing with no game running, however it was picked.
     if (stopped && GAME_ONLY_VIEWS.indexOf(rightPanelView) >= 0) setRightPanelView('gamecontrol');
     if (selecting && lastGameState !== 1) setRightPanelView('robotselect');
+    // Play has just started (robots picked): show Robots, where each player's direction is set.
+    // Not when the page is opened mid-game (lastGameState null).
+    if (isPlaying(gamestate) && lastGameState !== null && !isPlaying(lastGameState)) setRightPanelView('robots');
     lastGameState = gamestate;
 }
 
@@ -690,7 +696,8 @@ function renderResults() {
 
     var html = "<table><tr>" +
         "<th class='rPlace'>#</th><th class='rName'>Robot</th><th title='Flags touched in all'>Flags</th>" +
-        "<th>Deaths</th><th title='Spam cards received'>Spam</th><th title='Times this robot damaged another (lasers, ramming, explosions)'>Hits</th>" +
+        "<th title='Average order in reaching each flag (1 = always first)'>Order</th><th>Deaths</th>" +
+        "<th title='Spam cards received / times this robot damaged another (lasers, ramming, explosions)'>Spam/Hits</th>" +
         "<th title='Pushes given / received'>Push/ed</th><th title='Average time after the first player to submit a program'>Behind</th>" +
         "<th title='Turns this player submitted last'>Last</th></tr>";
     res.robots.forEach(function (r) {
@@ -698,7 +705,7 @@ function renderResults() {
             "<td><button class='button' tabindex='-1' style='background-color:#" + r.color + "; color:#" + r.colorFG + ";'>" +
                 resultsEscape(r.name) + (r.computer > 0 ? ' (CPU)' : '') + "</button></td>" +
             "<td class='rFlags'>" + r.flags + "</td>" +
-            "<td>" + r.deaths + "</td><td>" + r.spam + "</td><td>" + r.damageDealt + "</td>" +
+            "<td>" + formatFlagOrder(r) + "</td><td>" + r.deaths + "</td><td>" + r.spam + "/" + r.damageDealt + "</td>" +
             "<td>" + r.pushesGiven + "/" + r.pushedBy + "</td>" +
             "<td>" + (r.computer > 0 || r.avgSecondsBehindFirst === null ? '\u2013' : formatSeconds(r.avgSecondsBehindFirst)) + "</td>" +
             "<td>" + (r.computer > 0 ? '\u2013' : r.lastToSubmit) + "</td></tr>";
@@ -976,7 +983,7 @@ function showall() {
     var batteryMode = rightPanelView === 'robots';  // location + battery columns
     followRobotInfo(batteryMode);
     var cardView = rightPanelView === 'spam' || rightPanelView === 'shutdown';
-    document.getElementById('batteryButtons').style.display = rightPanelView === 'off' ? '' : 'none';
+    document.getElementById('batteryButtons').style.display = (rightPanelView === 'off' || batteryMode) ? '' : 'none';
     document.getElementById('flagsHeader').innerText = VIEW_COLUMNS[rightPanelView] || 'F/E/C';
     // Re-read SeatOrientation each time Game Control is opened while no game is running.
     if (!gameControl) seatDirections = null;
@@ -1022,7 +1029,7 @@ function showall() {
         var statusbox = document.getElementById('playerstatus' + rid);
         var info = robotInfo[r.RobotID];
         if (batteryMode) {
-            // Battery view: last battery reading and board position (/api/robot/info), instead
+            // Robots view: last battery reading and board position (/api/robot/info), instead
             // of flags/energy/cards and the status text.
             // Location (with a rotated arrow image for the facing) sits in the narrow
             // column, battery % in the wide status column.

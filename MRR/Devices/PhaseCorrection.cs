@@ -51,14 +51,17 @@ namespace MRR.Devices
         public static bool BeltsEnabled { get; set; }
 
         /// <summary>
-        /// Nudge a trusted two-seam reading of MaxReadingMm-MaxLargeReadingMm (20-35 mm), sideways or forward,
+        /// Nudge a trusted two-seam sideways reading of MaxReadingMm-MaxLargeReadingMm (20-35 mm)
         /// by at most MaxReadingMm, instead of leaving it for the GM (GridAlignment:PhaseCorrectionLarge,
         /// /api/settings/phase-correction?large=). Built 2026-12-30: "left for the GM" only reached the logs,
         /// and the offsets stayed. On board 17 (12-12 to 12-28) 42 trusted readings over 20 mm on readable
         /// squares, and where a later picture showed the same robot, 9 of 14 were still there; 12-30 had 6
         /// (Spinbot -21 then -28.5 mm). The cap keeps a misread's harm to a normal nudge, and the check picture
         /// after it, and the next phase's picture, take out the rest. Belt readings are not included: one seam
-        /// read that far off may be the next column's.
+        /// read that far off may be the next column's. Sideways only since 2027-01-01: sideways capped nudges
+        /// landed 7 of 7 over two games (18.4-24.5 mm), forward ones 2 of 4; on 01-01 both forward ones acted
+        /// on readings about 20 mm off (T10 Hulk: odometry showed the robot moved as asked, the readings before
+        /// and after did not fit it). Forward readings over 20 mm are left for the GM again.
         /// </summary>
         public static bool LargeEnabled { get; set; }
 
@@ -153,7 +156,7 @@ namespace MRR.Devices
             int forwardNudge = 0;
             if (forward is double fb && checkBoard && !board!.CrossSeam) notes.Add($"forward {fb:+0.0;-0.0} mm not used (board: {board.Reason})");
             else if (forward is double fwd && !ForwardEnabled) notes.Add($"forward {fwd:+0.0;-0.0} mm (measured only)");
-            else if (forward is double fwd2) forwardNudge = Correction(fwd2, $"forward {fwd2:+0.0;-0.0} mm", "forward", "back", notes, LargeEnabled);
+            else if (forward is double fwd2) forwardNudge = Correction(fwd2, $"forward {fwd2:+0.0;-0.0} mm", "forward", "back", notes);
             else notes.Add(offset?.AheadMm == null ? "forward not used (no forward calibration)" : "forward not used (no cross seam)");
 
             double? heading = offset != null ? yaw : null;

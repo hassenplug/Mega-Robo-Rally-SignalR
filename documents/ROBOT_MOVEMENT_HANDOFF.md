@@ -252,7 +252,20 @@ compensation_deg on the move after a turn should shrink (it was −0.70 after le
        `PhaseCorrection.FarEnabled` (`GridAlignment:PhaseCorrectionBeltsFar`, true in appsettings.json): when a
        belt is ahead and the belt reading has nothing, nudge sideways from the square beyond. Matches the
        prototype (p99 0.35 mm); would have added about one nudge a turn on 12-28/12-30. 356 tests pass. See the
-       plan's "Across-belt fallback".
+       plan's "Across-belt fallback". **Not deployed for the 2027-01-01 game** (still the 12-30 18:51 build).
+- **Played 2027-01-01 (board 17, 20 turns, the 12-30 evening build): worse.**
+  - Sideways median 3.1 mm, p90 12.6 (9.3 on 12-30 evening); camera yaw p90 2.16°; 39% trusted.
+  - Turns noisier on every robot and in every hour (raw |p90| 2.3-3.3° against 1.3-2.2°), signed medians
+    about 0: more likely physical (batteries, wheels, the table) than code. Battery level isn't logged.
+  - Belt readings as good as before (p90 10.2 mm, 62 checks, none the wrong way).
+  - Capped nudges: sideways 4 of 4 good (7 of 7 over two games); forward 0 of 2. T10 Hulk: odometry shows it
+    moved back 21 mm as asked, but the forward readings before and after were about 20 mm off. T13 Trundlebot
+    was really turned 8° after a push, and its forward reading was doubtful.
+  - **Next, in order:** deploy the across-belt fallback; ~~cap sideways readings only~~ (built 2027-01-01);
+    ~~skip forward nudges when camera yaw is over 3°~~ (built and taken back out 2027-01-01: a replay showed
+    the 6 nudges it would have skipped since 12-28 all landed); check batteries, wheels and the
+    board before the game, and log battery in `move-log.csv` if turns stay noisy. See the plan's "Game
+    2027-01-01" and "Sideways-only cap".
     3. Forward nudges on belt squares when the far seam is readable (Hulk 12-28 T08: 27 mm forward for 3
        phases).
 - Turns (trim 0.45/0.75): end error median 0.0° for ±90 and 180, |p90| 1.2-1.4°. Heading at moves median 0.67°, p90 1.9°.

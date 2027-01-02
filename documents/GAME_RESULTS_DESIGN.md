@@ -89,7 +89,7 @@ through (Next / Back), and collapsed to a "How to play" button during their own 
    view. If the screen goes to sleep, pull down to refresh.
 4. **The board.** Belts, double belts, gears and pits. A picture and one line for each.
 5. **Lasers & Spam.** Getting shot gives you Spam cards, which play a random card in their place.
-6. **Reboot.** Falling in a pit or off the board puts your robot back on the reboot square.
+6. **Reboot.** Falling in a pit puts your robot back on the reboot square.
 7. **Shut down.** You can shut down for a turn to clear damage (behaviour as in
    `Archive/SHUTDOWN_DESIGN.md`).
 
@@ -213,6 +213,13 @@ highlights such as "most deaths" or "fastest programmer".
 One short list for everyone: place and robot colour + name. The player's own row
 is highlighted (from the `mrr_seat` cookie). Optionally one personal line underneath: "You:
 2 deaths, 5 Spam, avg 34 s to program."
+
+Laid out like the main screen: the same fixed header and robot rows (place + name, flags,
+order), with deaths, Spam/hits and pushes in the right-hand column.
+
+**Order** (both results screens, added 2027-01-01): for each flag touched, 1 + the number of
+robots that had already touched it, averaged. Each lap is compared with the same lap. Sent as
+`avgFlagOrder` in `/api/results`, null with no flags (`DataService.AverageFlagOrder`).
 
 ### 5.3 Ranking rule
 

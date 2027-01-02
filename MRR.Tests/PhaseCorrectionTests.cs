@@ -101,10 +101,21 @@ public class PhaseCorrectionTests
     }
 
     [Theory]
-    [InlineData(130, 20)]    // 27 mm further back than when calibrated: 20 mm forward
-    [InlineData(77, -20)]    // Hulk 2026-12-30 T06 P5: 26 mm too far forward: 20 mm back
-    [InlineData(140, 0)]     // 37 mm: left for the GM
-    public void Large_ForwardOver20Mm_IsNudgedCappedAt20(double ahead, int nudge)
+    [InlineData(130)]    // 27 mm further back than when calibrated
+    [InlineData(71.3)]   // Hulk 2027-01-01 T10 P1: -31.7 mm, a misread
+    [InlineData(140)]    // 37 mm
+    public void Large_ForwardOver20Mm_IsLeftForTheGm(double ahead)
+    {
+        // Sideways only since 2027-01-01: forward capped nudges were 2 of 4.
+        var plan = WithLarge(WithAhead(Reading(0, 0), ahead), Offset(0, 0, aheadMm: 103));
+        Assert.Equal(0, plan.ForwardNudgeMm);
+        Assert.Contains("is over 20 mm: left for the GM", plan.Reason);
+    }
+
+    [Theory]
+    [InlineData(115, 12)]    // 12 mm forward, as always
+    [InlineData(123, 20)]    // 20 mm and under: the whole reading
+    public void Forward_UpTo20Mm_StillNudged(double ahead, int nudge)
     {
         var plan = WithLarge(WithAhead(Reading(0, 0), ahead), Offset(0, 0, aheadMm: 103));
         Assert.Equal(nudge, plan.ForwardNudgeMm);

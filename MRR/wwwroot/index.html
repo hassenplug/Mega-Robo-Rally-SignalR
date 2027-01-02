@@ -1,189 +1,249 @@
-<html>
+<!DOCTYPE html>
+<!-- The player's phone. Behaviour lives in js/loadrobots.js (shared with gmindex.html); this file
+     is only the layout.
+
+     <body data-screen> picks the screen (setScreen() in js/loadrobots.js):
+       main     header + robot list + right-hand panel
+       results  the same layout after End Game: ranking + stats
+       setup    seat claim, robot and start position (GameState 1); no header
+
+     The document itself scrolls, never an inner box: the kiosk browser turns a downward swipe into
+     a reload whenever the document is at the top, even if an inner box is scrolled. The header and
+     the robot list are sticky, so only the right-hand panel moves. -->
+<html lang="en">
 <head>
-
-<meta name='viewport' content='width=device-width, initial-scale=1'>
-<link rel="stylesheet" type="text/css" href="style/checkbox.css">
-<link rel="stylesheet" type="text/css" href="style/button.css">
-<link rel="stylesheet" type="text/css" href="style/w3.css">
-
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#aaffff">
-
-<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">
-<script src="js/signalr.min.js"></script>
-<script src="js/jquery.min.js" type="text/javascript" charset="utf-8"></script>
-<script src="js/datahub-connection.js" type="text/javascript" charset="utf-8"></script>
-<script src="js/loadrobots.js" type="text/javascript" charset="utf-8"></script>
-
 <title>MEGA Robo Rally</title>
 
+<link rel="stylesheet" href="style/button.css">
+<script src="js/signalr.min.js"></script>
+<script src="js/datahub-connection.js"></script>
+<script src="js/loadrobots.js"></script>
+
 <style>
-a:link {
-    text-decoration: none;
-	color: #000000;
+:root {
+    --header: 36px;
+    --right: minmax(280px, 40%);   /* five 50px cards */
+    --flags: 66px;                 /* fits "3/10/23" */
+    --status: 86px;                /* fits "Connecting", the longest status */
+    --font: 15px;
+}
+@media (max-width: 500px) {        /* phone held upright */
+    :root { --right: 42%; --flags: 48px; --status: 56px; --font: 11px; }
+    #robotHeader b { margin-left: 2px !important; font-size: 11px !important; }
 }
 
-a:visited {
-    text-decoration: none;
-	color: #000000;
-}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }  /* desktop: same width with or without a scrollbar */
+body { margin: 0; padding: 0 5px 5px; font: 15px/1.5 Verdana, sans-serif; }
+button, input, select { font: inherit; }
+h3 { margin: 0 0 10px; font: 24px/1.3 "Segoe UI", Arial, sans-serif; }
+.button { font-weight: bold; }
 
+/* ── Screens ── */
+body:not([data-screen="main"]) .onMain,
+body:not([data-screen="results"]) .onResults,
+body:not([data-screen="setup"]) .onSetup,
+body[data-screen="setup"] #header { display: none; }
 
+/* ── Two columns: robots | right-hand panel. The header uses the same columns as the rows. ── */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) var(--right); gap: 0 4px; }
+.robotRow { display: grid; grid-template-columns: minmax(0, 1fr) var(--flags) var(--status); gap: 0 2px; }
+.statsRow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 2px; }
+
+#header { position: sticky; top: 0; z-index: 10; height: var(--header); background: #d0d0d0; }
+#header .robotRow, #header .statsRow { height: var(--header); }
+#header .cell { line-height: 1.1; }
+
+.cell { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden;
+        text-align: center; font-size: var(--font); }
+#robotHeader { position: relative; padding-left: 4px; font-size: 24px; line-height: var(--header); white-space: nowrap; cursor: pointer; }
+#robotHeader b { margin-left: 6px; font-size: 16px; vertical-align: 3px; pointer-events: none; }
+#flagsHeader, #title { cursor: pointer; }
+#flagsHeader.expanded { font-size: 10px; }
+
+/* Row height depends only on the number of robots and the screen height -- never on the right-hand
+   panel -- so every robot fits under the header. --robots is set by setRobotRows(). */
+.rows { display: grid; gap: 2px; padding-top: 2px;
+        grid-auto-rows: clamp(24px, calc((100vh - var(--header) - 5px) / var(--robots, 8) - 2px), 38px); }
+.rows { align-self: start; background: #ffffff; }
+.robotList { position: sticky; top: var(--header); }
+.rows .button { height: 100%; padding: 0 2px; font-size: var(--font); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.rows .cell { background: #e0e0e0; white-space: nowrap; }
+.rows .mine { outline: 3px solid #000000; outline-offset: -3px; }
+#resultsNote { grid-column: 1 / -1; margin: 6px 0 0; padding: 4px 6px; background: #ffffff; }
+
+/* ── Right-hand panel ── */
+#showprogram { align-self: start; margin-top: 2px; padding: 2px; background: #e0e0e0; text-align: center; }
+.cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; }
+.cards > div { background: #ffffff; }
+#PlayedRow { margin-bottom: 8px; padding: 2px; background: #d0d0d0; }
+#DealtRow1 { margin-bottom: 2px; }
+#showprogram img { display: block; width: 50px; max-width: 100%; margin: 0 auto; }
+#showprogram .auto { width: auto; height: auto; padding: 6px 16px; }
+#btnMessagebox { height: auto; min-height: 30px; margin-bottom: 4px; background: #ff0000; color: #ffffff; }
+#directionPickerRow > div { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; }
+#showprogram #directionBtn { width: 40px; margin: 0; }
+#directionConfirmBtn { background: #800080; color: #ffffff; }
+#saveProgramBtn { height: 50px; padding: 0; }
+#gmtable { padding: 4px; }
+#gmtable select { max-width: 100%; margin-top: 4px; padding: 6px; }
+#shutDownSpam { margin-bottom: 6px; }
+#deckTable { width: 100%; margin-top: 4px; table-layout: fixed; border-collapse: collapse; text-align: left; }
+#showprogram #shutDownCancelBtn { margin-top: 4px; padding: 0 10px; font-size: 11px; line-height: 1.6; background: #ffff00; color: #000000; }
+
+/* ── ☰ menus ── */
+.menu { display: none; position: absolute; top: 100%; left: 0; z-index: 5; min-width: 160px; padding: 6px;
+        background: #ffffff; box-shadow: 0 4px 10px rgba(0,0,0,.3); font-size: 16px; line-height: 1.5; }
+.menu .button { display: block; margin-bottom: 4px; }
+.menu .button:last-child { margin-bottom: 0; }
+.menu .danger { background: #cc0000; color: #ffffff; }
+.submenuHolder { position: relative; }
+#programScreenSubmenu { top: auto; bottom: 0; left: 100%; min-width: 100px; }
+
+/* ── Pop-ups ── */
+.modal { display: none; position: fixed; inset: 0; z-index: 20; padding: 8px; background: rgba(0,0,0,.4); }
+.modal > div { margin: 0 auto; }
+.modal .dark { margin-top: 8px; background: #444444; color: #ffffff; }
+#loginModal > div { max-width: 320px; padding: 16px; border-radius: 4px; background: #ffffff; }
+#loginModal input { width: 100%; padding: 8px; border: 0; border-bottom: 1px solid #cccccc; }
+#loginError { color: #cc0000; }
+#instructionsModal > div { max-width: 600px; }
+
+#setupScreen { padding: 5px 5px 10px; }
 </style>
-
 </head>
-<body id='body' style='padding:5px; padding-top:0px'>
 
-<!-- Login gate: a player's identity is their seat number -- typed here once (claimed via the
-     GameState==1 setup screen, or re-entered here any time the cookie doesn't match a robot's
-     PlayerSeat, e.g. after "Clear Cookies" or a fresh phone joining mid-game); the GM code
-     typed into the same box logs in as GM instead. See js/loadrobots.js
-     (applyLogin/attemptSeatLogin). To log out (GM or seat), tap the "Robot" header 5 times
-     within 10 seconds -- see handleRobotHeaderTap()/logout.html. -->
-<div id="loginModal" class="w3-modal">
-    <div class="w3-modal-content w3-round w3-white" style="max-width:320px; padding:16px;">
-        <h3 style="margin-top:0;">Enter your seat number:</h3>
-        <input type="text" id="seatLoginInput" class="w3-input" inputmode="numeric" autocomplete="off">
-        <button class="button" style="margin-top:8px; background-color:#444444; color:#ffffff;" onclick="attemptSeatLogin();">Log In</button>
-        <p id="loginError" style="color:#cc0000; display:none;">Invalid seat.</p>
+<body id="body" data-screen="main">
+
+<div id="header" class="columns">
+    <div class="robotRow">
+        <!-- Opens the view menu, or the GM menu in GM view. 5 taps within 10 seconds opens
+             logout.html (handleRobotHeaderTap). -->
+        <div id="robotHeader" onclick="handleRobotHeaderTap();">&#9776;<b class="onResults">Game over</b>
+            <!-- What the right-hand panel shows (setRightPanelView). -->
+            <div id="viewMenu" class="menu" onclick="event.stopPropagation();">
+                <button class="button onMain" id="viewMenu-program" onclick="setRightPanelView('program');">Program Cards</button>
+                <button class="button onMain" id="viewMenu-shutdown" onclick="setRightPanelView('shutdown');">Shut Down</button>
+                <button class="button onMain" id="viewMenu-spam" onclick="setRightPanelView('spam');">Show My Deck</button>
+                <button class="button" onclick="openInstructions();">How to Play</button>
+            </div>
+            <div id="gmMenu" class="menu" onclick="event.stopPropagation();">
+                <button class="button" onclick="gmAction('nextstate');">Next State</button>
+                <button class="button danger" onclick="if (confirm('End the current game and disconnect from robots?')) gmAction('endgame');">End Game</button>
+                <button class="button" onclick="gmAction('clearcookies');">Clear Cookies</button>
+                <button class="button" onclick="location.href = 'gmindex.html';">GM Screen</button>
+                <div class="submenuHolder">
+                    <button class="button" onclick="toggleProgramScreenSubmenu();">Program Screen</button>
+                    <div id="programScreenSubmenu" class="menu">
+                        <button class="button" onclick="gmSetRobotScreen(true);">Enable</button>
+                        <button class="button" onclick="gmSetRobotScreen(false);">Disable</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="flagsHeader" class="cell onMain" onclick="toggleFlagsHeader();">F/E/C</div>
+        <div id="statusHeader" class="cell onMain">Status</div>
+        <div class="cell onResults">Flags</div>
+        <div class="cell onResults">Order</div>
+    </div>
+    <!-- Player: flips Program Cards / Show My Deck. GM: turns GM view on and off. -->
+    <div id="title" class="cell onMain" onclick="handleTitleTap();">---</div>
+    <div class="statsRow onResults">
+        <div class="cell">Deaths</div>
+        <div class="cell">Spam/<wbr>Hits</div>
+        <div class="cell">Push/ed</div>
     </div>
 </div>
 
-<!-- How to Play, from the ☰ menu: the same cards as the setup screen, over the game screen.
-     See openInstructions()/renderInstructionCard() in js/loadrobots.js. Tapping outside closes it. -->
-<div id="instructionsModal" class="w3-modal" onclick="if (event.target === this) closeInstructions();">
-    <div class="w3-modal-content w3-round" style="max-width:440px; padding:0 8px 8px 8px; background:transparent;">
-        <div id="instructionsContent"></div>
-        <button class="button" style="margin-top:8px; background-color:#444444; color:#ffffff;" onclick="closeInstructions();">Close</button>
+<div id="mainScreen" class="columns onMain">
+    <div id="playerRows" class="rows robotList"></div>
+
+    <!-- Filled by showplayerprogram(), which also picks the rows that show. -->
+    <div id="showprogram">
+        <div id="messagetable" style="display:none;">
+            <button class="button" id="btnMessagebox" onclick="confirmMessage();">PlayerMsg</button>
+        </div>
+        <div id="directionPickerRow" style="display:none;"><div>
+            <img id="directionBtn" src="images/Direction1.png" alt="Direction" onclick="cycleDirection();">
+            <button id="directionConfirmBtn" class="button auto" onclick="confirmDirection();">Set Direction</button>
+        </div></div>
+        <!-- GM view with no game running: pick a game and start it. -->
+        <div id="gmtable" style="display:none;">
+            <button class="button auto" style="background:#008000; color:#ffffff;" onclick="startSelectedGame();">Start</button>
+            <select id="gameDataSelect"></select>
+        </div>
+
+        <div id="PlayedRow" class="cards">
+            <div><img id="Played0" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Played1" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Played2" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Played3" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Played4" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+        </div>
+        <div id="DealtRow1" class="cards">
+            <div><img id="Dealt0" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt1" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt2" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt3" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt4" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+        </div>
+        <div id="DealtRow2" class="cards">
+            <div><img id="Dealt5" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt6" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt7" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt8" src="images/type0.png" alt="" onclick="PlayCard(this);"></div>
+            <div><img id="Dealt9" src="images/type0.png" alt="" onclick="PlayCard(this);"><button id="saveProgramBtn" class="button" style="display:none;" onclick="saveProgram();">Save</button></div>
+        </div>
+
+        <!-- Shut Down view, in place of the dealt hand. Haywire and option cards will go here too. -->
+        <div id="extrasRow" style="display:none;">
+            <div id="shutDownSpam"></div>
+            <button id="shutDownBtn" class="button auto" onclick="toggleShutDown();">Shut Down</button>
+            <button id="saveShutDownBtn" class="button auto" style="display:none;" onclick="saveProgram();">Save</button>
+        </div>
+        <div id="shutDownNotNowRow" style="display:none;">Shut Down can only be chosen while programming.</div>
+
+        <!-- Show My Deck view, under the program cards (renderDeckView). -->
+        <table id="deckTable"><tbody id="deckBody" style="display:none;"></tbody></table>
+
+        <!-- Under every view while shut down is selected. -->
+        <div id="shutDownRow" style="display:none;">
+            <button id="shutDownCancelBtn" class="button auto" onclick="toggleShutDown();">Shutting Down &mdash; Cancel</button>
+        </div>
     </div>
 </div>
 
-<!-- Setup phase (GameState==1): claim a seat, pick a robot body + starting position. Shown
-     instead of the normal player table/program area -- see showSetupScreen()/hideSetupScreen()
-     in js/loadrobots.js. install/todo.md "Operator Data Setup". -->
-<div id="setupScreen" style="display:none; padding:10px;">
+<!-- Filled by showPhoneResults() from /api/results. -->
+<div id="resultsScreen" class="columns onResults">
+    <div id="resultsRobots" class="rows robotList"></div>
+    <div id="resultsStats" class="rows"></div>
+    <p id="resultsNote"></p>
+</div>
+
+<div id="setupScreen" class="onSetup">
     <div id="setupContent"></div>
 </div>
 
-<!-- After End Game (GameState 25) when a game was played: the ranking, instead of the player
-     table. See showPhoneResults() in js/loadrobots.js; data from /api/results. -->
-<div id="resultsScreen" style="display:none; padding:10px;">
-    <div id="resultsContent"></div>
+<!-- Seat number, or the GM code (attemptSeatLogin). -->
+<div id="loginModal" class="modal">
+    <div>
+        <h3>Enter your seat number:</h3>
+        <input type="text" id="seatLoginInput" inputmode="numeric" autocomplete="off">
+        <button class="button dark" onclick="attemptSeatLogin();">Log In</button>
+        <p id="loginError" style="display:none;">Invalid seat.</p>
+    </div>
 </div>
 
-<table id="mainTable" bgcolor="ffffff" border=0 width=100%>
-<tr bgcolor="#d0d0d0">
-<td id="robotHeader" style="cursor:pointer; position:relative; font-size:24px;" onclick="handleRobotHeaderTap();">&#9776;
-    <!-- Chooses what the right-hand panel shows. See setRightPanelView() in js/loadrobots.js.
-         Opened by the header tap unless the GM view is on (then the GM menu below opens). -->
-    <div id="viewMenu" class="w3-card-4" style="display:none; position:absolute; top:100%; left:0; z-index:5; background:#ffffff; padding:6px; min-width:160px; font-size:16px;">
-        <button class="button" id="viewMenu-program" style="margin-bottom:4px;" onclick="event.stopPropagation(); setRightPanelView('program');">Program Cards</button>
-        <button class="button" id="viewMenu-shutdown" style="margin-bottom:4px;" onclick="event.stopPropagation(); setRightPanelView('shutdown');">Shut Down</button>
-        <button class="button" id="viewMenu-spam" style="margin-bottom:4px;" onclick="event.stopPropagation(); setRightPanelView('spam');">Show My Deck</button>
-        <button class="button" onclick="event.stopPropagation(); openInstructions();">How to Play</button>
+<!-- How to Play, from the menu. Tapping outside the card closes it. -->
+<div id="instructionsModal" class="modal" onclick="if (event.target === this) closeInstructions();">
+    <div>
+        <div id="instructionsContent"></div>
+        <button class="button dark" onclick="closeInstructions();">Close</button>
     </div>
-    <!-- GM-only game controls, shown on tap while logged in as GM. See toggleGmMenu()/
-         gmAction() in js/loadrobots.js. Positioned relative to this <td> so it drops down
-         right under the header regardless of scroll position. -->
-    <div id="gmMenu" class="w3-card-4" style="display:none; position:absolute; top:100%; left:0; z-index:5; background:#ffffff; padding:6px; min-width:140px;">
-        <button class="button" style="margin-bottom:4px;" onclick="event.stopPropagation(); gmAction('nextstate');">Next State</button>
-        <button class="button" style="background-color:#cc0000; color:#ffffff;" onclick="event.stopPropagation(); if(confirm('End the current game and disconnect from robots?')) gmAction('endgame');">End Game</button>
-        <button class="button" style="margin-bottom:4px;" onclick="event.stopPropagation(); gmAction('clearcookies');">Clear Cookies</button>
-        <button class="button" style="margin-bottom:4px;" onclick="event.stopPropagation(); location.href = 'gmindex.html';">GM Screen</button>
-        <div style="position:relative;">
-            <button class="button" style="width:100%;" onclick="event.stopPropagation(); toggleProgramScreenSubmenu();">Program Screen</button>
-            <div id="programScreenSubmenu" class="w3-card-4" style="display:none; position:absolute; top:0; left:100%; z-index:6; background:#ffffff; padding:6px; min-width:100px;">
-                <button class="button" style="margin-bottom:4px;" onclick="event.stopPropagation(); gmSetRobotScreen(true);">Enable</button>
-                <button class="button" onclick="event.stopPropagation(); gmSetRobotScreen(false);">Disable</button>
-            </div>
-        </div>
-    </div>
-</td>
-<td align=center id="flagsHeader" style="cursor:pointer;" onclick="toggleFlagsHeader();">F/E/C</td>
-<!-- Fixed width so this column doesn't reflow when GM view swaps the header text ("Status" ->
-     "Connect") and each row's content (StatusToShow's card-summary string -> ConnectStatusDesc,
-     e.g. "Connecting"/"Not Conn") -- wide enough for the longest RobotStatus.ShortDescription
-     among the ConnectStatusID rows (install/MRRDatabase.sql's RobotStatus seed, ids 20-23). -->
-<td align=center width="72" style="white-space:nowrap;" id="statusHeader">Status</td>
-<td align=center width = 40% id="title" style="cursor:pointer;" onclick="handleTitleTap();">---</td>
-</tr>
-<tbody id="playerRows"></tbody>
-</table>
-
-<template id="showProgramTemplate">
-    <table bgcolor="e0e0e0" width="100%">
-        <tr id="messagetable" style="display: none;">
-            <td colspan="5">
-                <button class='button' id="btnMessagebox" style='background-color:ff0000; color:ffffff' onclick='confirmMessage();'>
-                    PlayerMsg
-                </button>
-            </td>
-        </tr>
-        <tr id="directionPickerRow" style="display: none;">
-            <td colspan="5" align="center">
-                <div></div>
-                <img id="directionBtn" src="images/Direction1.png" onclick="cycleDirection();" style="width:40px; height:40px; cursor:pointer;">
-                <button id="directionConfirmBtn" class="button" style="margin-top:6px; background-color:#800080; color:#ffffff; width:auto; padding:6px 16px;" onclick="confirmDirection();">Set Direction</button>
-            </td>
-        </tr>
-        <!-- GM mode + no game running (datapacket.gamestate===25): pick a GameData row by
-             its Description and start it. Populated/shown by showall() in js/loadrobots.js. -->
-        <tr id="gmtable" style="display: none;">
-            <td colspan="5" align="center">
-                <button class="button" style="width:auto; padding:6px 16px; background-color:#008000; color:#ffffff;" onclick="startSelectedGame();">Start</button>
-                <select id="gameDataSelect" class="w3-input" style="display:inline-block; width:auto; margin-right:8px;"></select>
-            </td>
-        </tr>
-        <tr id="messagetablespace" style="display: none;"><td colspan="5"><br></td></tr>
-        <tr id="PlayedRow" bgcolor="#d0d0d0">
-            <td align=center bgcolor=ffffff id='CardCell0'><img id='Played0' src='images/type0.png' onclick='PlayCard(this);' width='50' tag=1/></td>
-            <td align=center bgcolor=ffffff id='CardCell1'><img id='Played1' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff id='CardCell2'><img id='Played2' src='images/type0.png' onclick='PlayCard(this);' width='50' tag=3/></td>
-            <td align=center bgcolor=ffffff id='CardCell3'><img id='Played3' src='images/type0.png' onclick='PlayCard(this);' width='50' tag=4/></td>
-            <td align=center bgcolor=ffffff id='CardCell4'><img id='Played4' src='images/type0.png' onclick='PlayCard(this);' width='50' tag=5/></td>
-        </tr>
-        <tr id="PlayedSpacer"><td colspan="5"><br></td></tr>
-        <tr id="DealtRow1">
-            <td align=center bgcolor=ffffff><img id='Dealt0' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt1' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt2' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt3' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt4' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-        </tr>
-        <tr id="DealtRow2">
-            <td align=center bgcolor=ffffff><img id='Dealt5' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt6' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt7' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt8' src='images/type0.png' onclick='PlayCard(this);' width='50'/></td>
-            <td align=center bgcolor=ffffff><img id='Dealt9' src='images/type0.png' onclick='PlayCard(this);' width='50'/><button id='saveProgramBtn' class='button' style='display:none; height:50px; padding:0;' onclick='saveProgram();'>Save</button></td>
-        </tr>
-        <!-- The menu's "Shut Down" view (or tapping the robot's status) swaps the dealt hand
-             (above) for this panel; Haywire and option cards are meant to be added here later.
-             Shown/hidden by showplayerprogram(). -->
-        <tr id="extrasRow" style="display: none;">
-            <td colspan="5" align="center">
-                <button id="shutDownBtn" class="button" style="width:auto; height:auto; margin:6px 0; padding:6px 16px;" onclick="toggleShutDown();">Shut Down</button>
-            </td>
-        </tr>
-        <!-- The "Shut Down" view outside programming, in place of the button above. -->
-        <tr id="shutDownNotNowRow" style="display: none;">
-            <td colspan="5" align="left">Shut Down can only be chosen while programming.</td>
-        </tr>
-    </tbody>
-    <!-- The "Show My Deck" view (the menu, or tapping the title): in place of the program
-         cards, the card/Spam count, deck, discard pile and last hand. Its own <tbody> so the
-         cards share the table's 5 columns. Filled by renderDeckView() in js/loadrobots.js. -->
-    <tbody id="deckBody" style="display: none;"></tbody>
-    <tbody>
-        <!-- Bottom of the area, whichever view is showing, while shut down is selected. Kept
-             as short as the button can be: the global .button class sets height:30px, so
-             height/padding/font-size are all overridden here. -->
-        <tr id="shutDownRow" style="display: none;">
-            <td colspan="5" align="center">
-                <button id="shutDownCancelBtn" class="button" style="width:auto; height:auto; margin:0; padding:0 10px; font-size:11px; line-height:1.2; background-color:#ffff00; color:#000000;" onclick="toggleShutDown();">Shutting Down &mdash; Cancel</button>
-            </td>
-        </tr>
-    </table>
-</template>
+</div>
 
 </body>
 </html>

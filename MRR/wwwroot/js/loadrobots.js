@@ -9,7 +9,9 @@ var flagsHeaderExpanded = false;
 
 function toggleFlagsHeader() {
     flagsHeaderExpanded = !flagsHeaderExpanded;
-    document.getElementById('flagsHeader').innerText = flagsHeaderExpanded ? 'Flag Energy Cards' : 'F/E/C';
+    var header = document.getElementById('flagsHeader');
+    header.innerText = flagsHeaderExpanded ? 'Flag Energy Cards' : 'F/E/C';
+    header.classList.toggle('expanded', flagsHeaderExpanded); // smaller text: the column keeps its width
 }
 
 // ── Phone login ──────────────────────────────────────────────────────────────
@@ -133,13 +135,8 @@ function applyLogin() {
         LoggedInRobotID = rbt.RobotID;
         hideLogin();
         setPageBackground(rbt.RobotColor);
-        // Just point CurrentLine at our own row -- don't render here. On a fresh page load
-        // with an already-matching cookie, this runs on the very first datapacket, before
-        // buildPlayerRows() (called from showall(), right after this) has ever cloned the
-        // card <img> elements out of <template id="showProgramTemplate">; calling
-        // showplayerprogram() this early would hit null elements and throw, aborting the
-        // rest of the datapacket listener (including showall() itself). The listener's own
-        // trailing showplayerprogram(CurrentLine) call renders once those elements exist.
+        // Just point CurrentLine at our own row; the datapacket listener's trailing
+        // showplayerprogram(CurrentLine) draws it.
         CurrentLine = rbt.Priority;
         CurrentPlayer = rbt.RobotID;
         return;
@@ -403,25 +400,33 @@ function startSelectedGame() {
     fetch('/api/state/startgame/' + gameDataID).catch(err => console.error(err.toString()));
 }
 
+// index.html's screens: 'main', 'setup' or 'results'. Its CSS shows and hides by this attribute;
+// gmindex.html has only the one screen and ignores it.
+function setScreen(name) {
+    document.body.dataset.screen = name;
+}
+
+// Row height in index.html's robot lists comes from the number of robots (.rows in its CSS).
+function setRobotRows(list, count) {
+    list.style.setProperty('--robots', Math.max(1, count));
+}
+
+// index.html only -- gmindex.html has its own buildPlayerRows() and showall().
 function buildPlayerRows(robots) {
     if (robots.length === lastPlayerCount) return;
     lastPlayerCount = robots.length;
 
-    var showProgramContent = document.getElementById('showProgramTemplate').innerHTML;
     var html = '';
-    for (var i = 0; i < robots.length; i++) {
-        var rid = i + 1;
-        var showProgramTd = i === 0
-            ? "<td align=center rowspan='" + robots.length + "' bgcolor='#e0e0e0' id='showprogram'>" + showProgramContent + "</td>"
-            : '';
-        html += "<tr id='tr" + rid + "'>" +
-            "<td align=center><button class='button' id='button" + rid + "' style='background-color:e0e0e0; color:000000' onclick='showplayerprogram(" + rid + ");'>--</button></td>" +
-            "<td align=center id='flags" + rid + "' bgcolor='#e0e0e0'>--</td>" +
-            "<td align=center id='playerstatus" + rid + "'>--</td>" +
-            showProgramTd +
-            "</tr>";
+    for (var rid = 1; rid <= robots.length; rid++) {
+        html += '<div class="robotRow">' +
+            '<button class="button" id="button' + rid + '" onclick="showplayerprogram(' + rid + ');">--</button>' +
+            '<div class="cell" id="flags' + rid + '">--</div>' +
+            '<div class="cell" id="playerstatus' + rid + '">--</div>' +
+            '</div>';
     }
-    document.getElementById('playerRows').innerHTML = html;
+    var list = document.getElementById('playerRows');
+    list.innerHTML = html;
+    setRobotRows(list, robots.length);
 }
 
 function showplayerprogram(pl) // show program for this line
@@ -487,9 +492,9 @@ function showplayerprogram(pl) // show program for this line
     updateSaveButton(rbt);
 
     var active = canProgram();
-    // Show My Deck ('spam') shows only the deck rows (deckBody), without the program cards.
+    // Show My Deck ('spam') is the Program Cards view with the deck rows (deckBody) under it.
     var deckView = rightPanelView === 'spam';
-    var handView = rightPanelView === 'program';
+    var handView = rightPanelView === 'program' || deckView;
     var cardsView = handView || rightPanelView === 'shutdown';
     showRow("PlayedRow", cardsView);
     showRow("PlayedSpacer", cardsView);
@@ -499,17 +504,12 @@ function showplayerprogram(pl) // show program for this line
     showRow("shutDownNotNowRow", !active && rightPanelView === 'shutdown');
     showRow("deckBody", deckView);
     if (deckView) updateDeckView(rbt);
+    if (active && rightPanelView === 'shutdown') updateShutDownSpam(rbt);
 
-    var showmessage = "display: none;";
-    //console.log("Message:", message);
-
-    if (message!="" && message != "undefined")
-    {
-        showmessage = "";
-        document.getElementById("btnMessagebox").textContent = message;
-    }
-    document.getElementById("messagetable").style = showmessage;
-    document.getElementById("messagetablespace").style = showmessage;
+    var hasMessage = message != "" && message != "undefined";
+    if (hasMessage) document.getElementById("btnMessagebox").textContent = message;
+    showRow("messagetable", hasMessage);
+    showRow("messagetablespace", hasMessage);
 
     updateDirectionPicker(rbt);
     updateShutDownButton(rbt);
@@ -518,7 +518,8 @@ function showplayerprogram(pl) // show program for this line
 // ── Last player's Save button ────────────────────────────────────────────────
 // CurrentGameData LastPlayerSave setting: the server names the last human to finish programming
 // (datapacket.saverobotid, DataService.SaveButtonRobotID) and only that robot's phone shows a
-// Save button, in dealt-card slot 10 (always empty: 9 cards are dealt). The turn waits for it
+// Save button, in dealt-card slot 10 (always empty: 9 cards are dealt) -- and, on index.html, in
+// the Shut Down view, which hides the dealt hand. The turn waits for it
 // (DataService.LastPlayerSaved). Greyed out until this robot is Ready; the server also ignores a
 // Save from any other robot.
 function lastPlayerSaveShown(rbt) {
@@ -527,21 +528,21 @@ function lastPlayerSaveShown(rbt) {
 }
 
 function updateSaveButton(rbt) {
-    var btn = document.getElementById('saveProgramBtn');
-    if (!btn) return;
     var show = lastPlayerSaveShown(rbt);
     var ready = rbt.StatusID === 4;
-    btn.style.display = show ? '' : 'none';
+    ['saveProgramBtn', 'saveShutDownBtn'].forEach(function (id) {
+        var btn = document.getElementById(id);
+        if (!btn) return;
+        btn.style.display = show ? '' : 'none';
+        btn.disabled = !ready;
+        btn.style.backgroundColor = ready ? '#008000' : '#a0a0a0';
+        btn.style.color = '#ffffff';
+    });
     document.getElementById('Dealt9').style.display = show ? 'none' : '';
-    btn.disabled = !ready;
-    btn.style.backgroundColor = ready ? '#008000' : '#a0a0a0';
-    btn.style.color = '#ffffff';
 }
 
 function saveProgram() {
-    var btn = document.getElementById('saveProgramBtn');
-    if (!btn || btn.disabled) return;
-    SendUpdate(8, CurrentPlayer);
+    SendUpdate(8, CurrentPlayer); // the server ignores it unless this robot is last and Ready
 }
 
 // ── Shutdown toggle ──────────────────────────────────────────────────────────
@@ -553,8 +554,8 @@ var SHUT_DOWN_SIT_OUT = 5;    // tShutDown.SitOut: set by the GM, shut down ever
 // The browser only has OK/Cancel (no yes/no popup), so confirm() it is. Asked only when turning
 // shut down on; cancelling an already-set shut down just goes through.
 var SHUT_DOWN_PROMPT =
-    'Do you wish to shut down for the current turn?  At the start of the turn, all your spam ' +
-    'cards will be discarded.  Your first five cards will be put in your program for you.';
+    'Do you wish to shut down for the current turn?  At the start of the turn, the Spam ' +
+    'cards in your hand and discard pile will be discarded.  Your first five cards will be put in your program for you.';
 
 function toggleShutDown() {
     if (isComputerSeat()) return;
@@ -570,7 +571,7 @@ function toggleShutDown() {
 // 'program'  -- the program registers + dealt hand (index.html's default)
 // 'shutdown' -- the program registers + the "extras" panel: the Shut Down toggle now; Haywire
 //               and option cards are meant to be added here later
-// 'spam'     -- "Show My Deck": no program cards, just the card/Spam count, the deck, the
+// 'spam'     -- "Show My Deck": the 'program' view, then the card/Spam count, the deck, the
 //               discard pile (/api/cards/{robotId}) and the last hand (/api/history/turn)
 // Only a view setting for this device -- nothing is sent to the server. Each page's menu items
 // are id'd viewMenu-<view>; rows or items a page lacks are skipped (showRow, markViewMenu).
@@ -610,6 +611,17 @@ function toggleExtrasPanel() {
 function handleTitleTap() {
     if (IsGM) { toggleGmView(); return; }
     setRightPanelView(rightPanelView === 'spam' ? 'program' : 'spam');
+}
+
+// Back to the program cards once this phone's own robot is no longer shut down: at the start of
+// the next turn, or when the player cancels. Players only -- the GM looks at every robot.
+var wasShutDown = false;
+
+function followShutDown() {
+    var rbt = datapacket.robots.find(function (r) { return r.RobotID === LoggedInRobotID; });
+    var isShutDown = !!rbt && (rbt.ShutDown === SHUT_DOWN_CURRENTLY || rbt.ShutDown === SHUT_DOWN_SIT_OUT);
+    if (rbt && wasShutDown && !isShutDown) setRightPanelView('program');
+    wasShutDown = isShutDown;
 }
 
 function showRow(id, show) {
@@ -700,6 +712,41 @@ function renderDeckView(body, cards, history, robotId) {
     addCardRows(body, robot.cardTypes.slice(0, 5).map(function (t) { return { cardTypeID: t || 0 }; }));
 }
 
+// Shut Down view: how many Spam cards shutting down would throw away. The same cards as
+// DataService.ApplyShutDownAtLockIn: damage cards in the hand, the registers and the discard
+// pile; the ones still in the deck stay. Fetched like the deck rows, only when the cards change.
+var HAND_LOCATIONS = [1, 2, 4];   // MoveCardLocations: hand, played, locked
+var DAMAGE_CARD_TYPES = [10, 11]; // Spam, Haywire (never dealt so far)
+var shutDownSpamKey = null;
+
+function updateShutDownSpam(rbt) {
+    var box = document.getElementById('shutDownSpam');
+    var key = [rbt.RobotID, datapacket.gamestate, rbt.CardsDealt, rbt.CardsPlayed].join('|');
+    if (!box || key === shutDownSpamKey) return;
+    // Another robot's numbers must not stay up while this one's load.
+    if (!shutDownSpamKey || shutDownSpamKey.split('|')[0] !== String(rbt.RobotID)) box.textContent = 'Counting Spam...';
+    shutDownSpamKey = key;
+
+    fetch('/api/cards/' + rbt.RobotID)
+        .then(function (resp) { if (!resp.ok) throw new Error('HTTP ' + resp.status); return resp.json(); })
+        .then(function (cards) {
+            if (key !== shutDownSpamKey) return; // newer cards have been asked for since
+            var damage = cards.filter(function (c) { return DAMAGE_CARD_TYPES.indexOf(c.cardTypeID) >= 0; });
+            var hand = damage.filter(function (c) { return HAND_LOCATIONS.indexOf(c.location) >= 0; }).length;
+            var discard = damage.filter(function (c) { return c.location === CARD_LOCATION_DISCARD; }).length;
+            box.innerHTML = 'Spam in your hand: <b>' + hand + '</b><br>' +
+                'Spam in your discard pile: <b>' + discard + '</b><br>' +
+                '<b>Total to be discarded: ' + (hand + discard) + '</b>';
+        })
+        .catch(function (err) {
+            if (key === shutDownSpamKey) {
+                box.textContent = 'Could not count the Spam cards.';
+                shutDownSpamKey = null; // try again at the next broadcast
+            }
+            console.error(err.toString());
+        });
+}
+
 // The Shut Down button (extras panel) always toggles, as before; the server only accepts it
 // while programming (GameState 4). The bottom bar -- "Shutting Down - Cancel" -- shows under
 // whichever of the two views is up for as long as shut down is selected.
@@ -776,10 +823,7 @@ function showall()
             statusbox.style.cursor = canToggle ? 'pointer' : 'default';
             statusbox.onclick = canToggle ? toggleExtrasPanel : null;
         }
-
-        document.getElementById("tr" + rid).style = "";
     }
-
 }
 
 function canProgram()
@@ -893,30 +937,31 @@ var INSTRUCTION_CARDS = [
             'If the screen goes to sleep, pull down to refresh.'; } },
     { title: 'The board', text: function () {
         return 'Conveyor belts carry robots along: single belts 1 square, double belts 2. ' +
-            'Gears turn robots. Pits, and driving off the edge of the board, take your robot out.'; } },
+            'Gears turn robots. Pits take your robot out.'; } },
     { title: 'Lasers & Spam', text: function () {
         return 'Robots fire their lasers forward after each card. Every hit gives you a Spam card. ' +
             'When a Spam card comes up in your program, a random card from your deck runs instead.'; } },
     { title: 'Reboot', text: function () {
-        return 'If your robot falls in a pit or off the board, it comes back on the reboot square ' +
+        return 'If your robot falls in a pit, it comes back on the reboot square ' +
             'and you get 2 Spam cards.'; } },
     { title: 'Shut down', text: function () {
-        return 'Too much Spam? Tap Shut Down while programming. Your robot sits out that turn and all its ' +
-            'Spam is thrown away. It can still be shot and pushed, but it does not fire.'; } },
+        return 'Too much Spam? Tap Shut Down while programming. Your robot sits out that turn and the ' +
+            'Spam in your hand and discard pile is thrown away. It can still be shot and pushed, but it does not fire.'; } },
 ];
 var instructionCard = 0;          // card showing; kept across re-renders
 var instructionsOpenOnTurn = false; // "How to play" opened during the player's own pick
 
+// Kept compact, with the title in the header row: the player phones are 320px tall in landscape
+// and the whole card, buttons included, has to show without scrolling.
 function renderInstructionCard() {
     var card = INSTRUCTION_CARDS[instructionCard];
     var flags = datapacket && datapacket.totalflags ? datapacket.totalflags : 0;
     var last = INSTRUCTION_CARDS.length - 1;
     var nav = 'width:auto; min-width:80px; display:inline-block; margin:0;';
-    return '<div style="background-color:#ffffff; border:1px solid #a0a0a0; border-radius:6px; padding:10px; margin-top:10px; max-width:420px;">' +
-        '<div style="display:flex; justify-content:space-between; color:#606060; font-size:14px;">' +
-        '<span>How to play</span><span>' + (instructionCard + 1) + ' / ' + INSTRUCTION_CARDS.length + '</span></div>' +
-        '<h3 style="margin:6px 0;">' + card.title + '</h3>' +
-        '<p style="font-size:18px; line-height:1.35; margin:0 0 10px 0;">' + card.text(flags) + '</p>' +
+    return '<div style="background-color:#ffffff; border:1px solid #a0a0a0; border-radius:6px; padding:8px 10px; max-width:600px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:baseline; color:#606060; font-size:14px;">' +
+        '<b style="font-size:20px; color:#000000;">' + card.title + '</b><span>How to play ' + (instructionCard + 1) + ' / ' + INSTRUCTION_CARDS.length + '</span></div>' +
+        '<p style="font-size:18px; line-height:1.3; margin:4px 0 8px 0;">' + card.text(flags) + '</p>' +
         '<div style="display:flex; justify-content:space-between;">' +
         '<button class="button" style="' + nav + (instructionCard === 0 ? ' visibility:hidden;' : '') +
             '" onclick="stepInstructionCard(-1);">Back</button>' +
@@ -956,7 +1001,8 @@ function toggleInstructionsOnTurn() {
 function renderSetupStatus(seat, config) {
     var htmlseat = '<p>You are Seat ' + seat + '.</p>';
     if (config.PlayerToSelect !== seat) {
-        html = htmlseat + '<p>Waiting for Seat ' + config.PlayerToSelect + ' to finish choosing...</p>' +
+        var html = '<p style="margin:0 0 6px 0;">You are Seat ' + seat + '. Waiting for Seat ' +
+            config.PlayerToSelect + ' to finish choosing...</p>' +
             renderInstructionCard();
         document.getElementById('setupContent').innerHTML = html;
         return;
@@ -994,8 +1040,7 @@ function renderSetupStatus(seat, config) {
 // refreshAfterLogin()) route the GM straight to the normal main screen instead, since GM
 // doesn't take a seat.
 function showSetupScreen() {
-    document.getElementById('setupScreen').style.display = '';
-    document.getElementById('mainTable').style.display = 'none';
+    setScreen('setup');
 
     var cookieVal = getCookie(LOGIN_COOKIE);
     mySetupSeat = cookieVal !== null ? parseInt(cookieVal, 10) : null;
@@ -1017,9 +1062,7 @@ function showSetupScreen() {
 }
 
 function hideSetupScreen() {
-    var setupEl = document.getElementById('setupScreen');
-    if (setupEl) setupEl.style.display = 'none';
-    document.getElementById('mainTable').style.display = '';
+    setScreen('main');
     setupSelectedBody = null; // reset for next time GameState==1 comes around (a new game)
 }
 
@@ -1049,11 +1092,16 @@ function formatSeconds(seconds) {
     return m + ':' + (s < 10 ? '0' : '') + s;
 }
 
+// Average order in reaching each flag, 1 = always first: 2.3, or a dash with no flags touched.
+function formatFlagOrder(robot) {
+    return robot.avgFlagOrder == null ? '\u2013' : robot.avgFlagOrder.toFixed(1);
+}
+
 // Phones (index.html only -- it has #resultsScreen). Fetched once each time the game stops;
 // null while a game runs.
 var phoneResults = null;
 
-// True when the ranking is showing (it replaces the player table, like the setup screen).
+// True when the ranking is showing (it replaces the main screen, like the setup screen).
 function showPhoneResults() {
     var screen = document.getElementById('resultsScreen');
     if (!screen) return false;
@@ -1067,61 +1115,37 @@ function showPhoneResults() {
     }
     if (!phoneResults.played) return false;
 
-    screen.style.display = '';
-    document.getElementById('mainTable').style.display = 'none';
+    setScreen('results');
 
     var seatCookie = getCookie(LOGIN_COOKIE);
     var mySeat = seatCookie !== null ? parseInt(seatCookie, 10) : null;
     var me = phoneResults.robots.find(function (r) { return r.seat === mySeat; });
+    setPageBackground(me ? me.color : null);
 
-    // Stat columns, dropped from the right (fitPhoneResults) if the table would be wider than the
-    // screen; the cells never wrap.
-    var cols = [
-        { head: 'Flags',  value: function (r) { return '<b>' + r.flags + '</b>'; } },
-        { head: 'Deaths', value: function (r) { return r.deaths; } },
-        { head: 'Spam',   value: function (r) { return r.spam; } },
-        { head: 'Hits',   value: function (r) { return r.damageDealt; } },
-        { head: 'Push/ed', value: function (r) { return r.pushesGiven + '/' + r.pushedBy; } },
-    ];
-    var cell = 'padding:6px 3px; white-space:nowrap; text-align:center;';
-
-    var html = '<h3 style="margin-top:0;">Game over</h3>' +
-        '<table id="phoneResultsTable" style="border-collapse:collapse; font-size:18px; background-color:#ffffff;">' +
-        '<tr style="color:#606060; font-size:14px;"><td style="' + cell + '">#</td><td style="padding:6px 4px;">Robot</td>' +
-        cols.map(function (c, i) { return '<td class="rCol' + i + '" style="' + cell + '">' + c.head + '</td>'; }).join('') + '</tr>';
+    // Same rows as the main screen: robot, two columns, then the right-hand side.
+    var cell = function (value) { return '<div class="cell">' + value + '</div>'; };
+    var robotsHtml = '', statsHtml = '';
     phoneResults.robots.forEach(function (r) {
         var mine = me && r.robotID === me.robotID;
-        html += '<tr style="border-bottom:1px solid #e0e0e0;' + (mine ? ' outline:3px solid #000000;' : '') + '">' +
-            '<td style="' + cell + '"><b>' + r.place + '</b></td>' +
-            '<td style="padding:6px 3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:9em;' +
-            ' background-color:#' + r.color + '; color:#' + r.colorFG + '; font-weight:bold;">' +
-            resultsEscape(r.name) + (mine ? ' (you)' : '') + '</td>' +
-            cols.map(function (c, i) { return '<td class="rCol' + i + '" style="' + cell + '">' + c.value(r) + '</td>'; }).join('') +
-            '</tr>';
+        robotsHtml += '<div class="robotRow' + (mine ? ' mine' : '') + '">' +
+            '<button class="button" style="cursor:default; background-color:#' + r.color + '; color:#' + r.colorFG + ';">' +
+            r.place + '. ' + resultsEscape(r.name) + (r.computer > 0 ? ' (CPU)' : '') + '</button>' +
+            cell('<b>' + r.flags + '</b>') + cell(formatFlagOrder(r)) + '</div>';
+        statsHtml += '<div class="statsRow' + (mine ? ' mine' : '') + '">' +
+            cell(r.deaths) + cell(r.spam + '/' + r.damageDealt) + cell(r.pushesGiven + '/' + r.pushedBy) + '</div>';
     });
-    html += '</table>';
+    [['resultsRobots', robotsHtml], ['resultsStats', statsHtml]].forEach(function (part) {
+        var list = document.getElementById(part[0]);
+        list.innerHTML = part[1];
+        setRobotRows(list, phoneResults.robots.length);
+    });
+
+    var note = phoneResults.turnsPlayed + ' turns played.';
     if (me && me.computer === 0 && me.avgSecondsBehindFirst !== null) {
-        html += '<p style="color:#404040;">You programmed on average ' + formatSeconds(me.avgSecondsBehindFirst) +
-            ' after the first player.</p>';
+        note += ' You programmed on average ' + formatSeconds(me.avgSecondsBehindFirst) + ' after the first player.';
     }
-    html += '<p style="color:#606060; font-size:14px;">' + phoneResults.turnsPlayed + ' turns played.</p>';
-    document.getElementById('resultsContent').innerHTML = html;
-    fitPhoneResults(cols.length);
+    document.getElementById('resultsNote').textContent = note;
     return true;
-}
-
-// Hides stat columns from the right until the ranking fits the screen without scrolling.
-function fitPhoneResults(columnCount) {
-    var table = document.getElementById('phoneResultsTable');
-    var box = document.getElementById('resultsContent');
-    for (var i = columnCount - 1; i >= 0 && table.offsetWidth > box.clientWidth; i--) {
-        table.querySelectorAll('.rCol' + i).forEach(function (td) { td.style.display = 'none'; });
-    }
-}
-
-function hidePhoneResults() {
-    var screen = document.getElementById('resultsScreen');
-    if (screen) screen.style.display = 'none';
 }
 
 // connection/reconnect handling lives in js/datahub-connection.js; this listens for
@@ -1142,10 +1166,10 @@ document.addEventListener('datapacket', function (ev) {
     // the next game). gmindex.html has no #resultsScreen, so this is a no-op there.
     if (datapacket.gamestate !== 25) phoneResults = null;
     else if (!isGmCookie() && showPhoneResults()) return;
-    hidePhoneResults();
 
     applyLogin();
     showall();
+    followShutDown();
     showplayerprogram(CurrentLine);
 });
 

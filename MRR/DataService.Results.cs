@@ -78,6 +78,9 @@ namespace MRR.Services
                 }
             }
 
+            var avgFlagOrder = AverageFlagOrder(
+                flagRows.Select(r => (Int(r["RobotID"]), Int(r["Parameter"]))));
+
             var timing = GetSubmitTiming(robotTable, turnsPlayed);
 
             var robots = robotTable.Rows.Cast<DataRow>().Select(r =>
@@ -97,6 +100,7 @@ namespace MRR.Services
                     currentFlag = Int(r["CurrentFlag"]),
                     laps        = c == null ? 0 : Int(c["Laps"]),
                     flags       = c == null ? 0 : Int(c["Flags"]),
+                    avgFlagOrder = avgFlagOrder.TryGetValue(id, out double order) ? order : (double?)null,
                     deaths      = c == null ? 0 : Int(c["Deaths"]),
                     spam        = c == null ? 0 : Int(c["Spam"]),
                     damageDealt = c == null ? 0 : Int(c["DamageDealt"]),
@@ -126,10 +130,31 @@ namespace MRR.Services
                 {
                     place = i + 1,
                     r.robotID, r.name, r.player, r.color, r.colorFG, r.seat, r.computer,
-                    r.currentFlag, r.laps, r.flags, r.deaths, r.spam, r.damageDealt,
+                    r.currentFlag, r.laps, r.flags, r.avgFlagOrder, r.deaths, r.spam, r.damageDealt,
                     r.pushedBy, r.pushesGiven, r.avgSecondsBehindFirst, r.lastToSubmit,
                 }).ToList(),
             };
+        }
+
+        /// <summary>
+        /// Each robot's average position in reaching the flags: for every flag it touched, 1 + the
+        /// number of robots that had already touched that flag. Laps are counted separately, so a
+        /// robot's second touch of flag 1 is compared with the others' second touches. touches must
+        /// be in the order they happened. A robot that touched no flag is left out.
+        /// </summary>
+        public static Dictionary<int, double> AverageFlagOrder(IEnumerable<(int RobotID, int Flag)> touches)
+        {
+            var timesTouched = new Dictionary<(int RobotID, int Flag), int>();
+            var robotsSoFar = new Dictionary<(int Flag, int Lap), int>();
+            var orders = new Dictionary<int, List<int>>();
+            foreach (var touch in touches)
+            {
+                int lap = timesTouched[touch] = timesTouched.GetValueOrDefault(touch) + 1;
+                int order = robotsSoFar[(touch.Flag, lap)] = robotsSoFar.GetValueOrDefault((touch.Flag, lap)) + 1;
+                if (!orders.TryGetValue(touch.RobotID, out var list)) orders[touch.RobotID] = list = new List<int>();
+                list.Add(order);
+            }
+            return orders.ToDictionary(o => o.Key, o => Math.Round(o.Value.Average(), 1));
         }
 
         private sealed class RobotSubmitTiming

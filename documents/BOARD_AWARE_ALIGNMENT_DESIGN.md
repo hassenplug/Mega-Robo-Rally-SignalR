@@ -22,7 +22,10 @@ evening"). An offline
 prototype then read belts across the view from the square
 beyond: within about 2 mm at p90, adding about one nudge a turn ("Across prototype"). Built into the game 2026-12-30 as a fallback when
 the belt reading has nothing; it matches the prototype (p99 0.35 mm); not yet played ("Across-belt
-fallback"). Steps 4-6 are
+fallback"). Played 2027-01-01 without it (not deployed): worse, sideways p90 12.6 mm, turns noisier on every
+robot; sideways capped nudges all good, forward ones 0 of 2 ("Game 2027-01-01"). Built 2027-01-01, not yet played: capped nudges sideways only (a 3° yaw
+limit on forward nudges was tried and taken back out: a replay showed it would only have skipped good nudges;
+"Sideways-only cap"). Steps 4-6 are
 a plan for the rest.** Follows [ROBOT_MOVEMENT_DESIGN.md](ROBOT_MOVEMENT_DESIGN.md)
 Phase 3 (the camera correction once per phase) and the game reviews in
 [ROBOT_MOVEMENT_HANDOFF.md](ROBOT_MOVEMENT_HANDOFF.md).
@@ -921,6 +924,81 @@ programming (state 4).
     top edge is taken for a seam. The board check blocks those squares anyway.
 - **Not movement:** at 20:41 the server log shows `[CPU 6] applying a program failed: Record has changed since
   last read in table 'MoveCards'` during programming (a DB concurrency error).
+
+### Sideways-only cap: built 2027-01-01, not yet played
+
+A change to `PhaseCorrection.PlanFor` after "Game 2027-01-01" (below). No new setting.
+
+- **Capped nudges are sideways only.** `LargeEnabled` no longer applies to forward readings: a forward reading
+  over 20 mm is "left for the GM" again, as before 12-30. Sideways capped nudges had landed 7 of 7 over two
+  games, forward ones 2 of 4. Replaying the logs since 12-28: those 4 forward capped nudges would now be left.
+- **A 3° camera-yaw limit on forward nudges was built the same day and taken back out.**
+  - Since 12-28 it would have skipped 6 ordinary forward nudges (yaw 3.07-6.19°, asked 6-18 mm), and all 6
+    landed: moved within 0.5-3.2 mm of what was asked, ending 101.0-103.6 mm ahead.
+  - The bad case it was meant for (T13 Trundlebot, 7.75°) was a capped nudge, which the first change already
+    stops. So it would cost about 2 good nudges a game and prevent nothing.
+  - If a wrong forward nudge at large yaw shows up later, a limit just under `MaxYawDeg` (10°) is the place to
+    start.
+- **Tests:** `Large_ForwardOver20Mm_IsLeftForTheGm` replaces the forward capped test; new
+  `Forward_UpTo20Mm_StillNudged`.
+
+### Game 2027-01-01, board 17: noisier turns; forward capped nudges unreliable
+
+19:46-21:14, 20 turns, 604 end-of-phase pictures. **The across-belt fallback was not running:** it was
+committed (16558f4) but not deployed. `/srv/mrr/game` is still the 12-30 18:51 build (capped nudge), and
+`phase-log.csv` has no `far_*` columns. `game_review.py "0101=2027-01-01 19:00..2027-01-01 22:00"`. Server log
+saved as `/home/mrr/images/phase/server-log-20270101.txt` (scanned: no secrets; 7 cancelled image fetches, no
+other errors).
+
+- **Worse than the last three games:**
+
+  | | 01-01 | 12-30 evening | 12-28 |
+  |---|---|---|---|
+  | Sideways median / p90 (mm) | 3.1 / **12.6** | 3.0 / 9.3 | 2.8 / 9.1 |
+  | Trusted pictures | **39%** | 50% | 47% |
+  | Camera yaw p90 | **2.16°** | 1.46° | 1.19° |
+  | Forward p90 (mm) | 12.1 | 9.7 | 9.4 |
+  | Turn end error \|p90\|, ±90 (game_review) | **1.56° / 1.43°** | 1.21° / 1.27° | 1.34° / 1.29° |
+
+  - Worst in the middle third (T7-13: sideways p90 15.8 mm, camera yaw |p90| 2.58°); the last third was back
+    to 8.7 mm.
+  - Belt readings were as good as before (p90 10.2 mm; 62 belt checks, ratio 1.02, none the wrong way). The
+    loss is on plain squares ahead (trusted p90 11.2 mm against 7.8-9.1).
+  - More belt pictures than usual (299 of 604 faced a belt, against 237), so fewer trusted.
+- **Turns were noisier on every robot and in every hour.** Raw heading change against the nominal ±90°: |p90|
+  2.3-3.3° per robot (1.3-2.2° on 12-30 evening), signed medians still about 0. IMU heading error at moves p90
+  1.81° (1.50). A common cause is more likely physical (batteries, wheels, the table or how the board was laid
+  that night) than one robot or the code: the build and settings were the same as 12-30 evening. Battery level
+  is not in `move-log.csv`, so it can't be checked afterwards.
+- **Capped nudges: sideways 4 of 4 good, forward 0 of 2.**
+
+  | Picture | Reading | Moved (asked 20) | Check after |
+  |---|---|---|---|
+  | T04 P1 Spinbot | sideways +20.4 | -21.8 | -1.4 |
+  | T06 P4 Smashbot | sideways -25.4 | +22.0 | -3.3 |
+  | T09 P4 Spinbot | sideways +21.3 | -23.2 | -1.9 |
+  | T10 P1 Hulk X90 | forward -31.7 (ahead 72.3) | -59.9 by the camera | ahead 132.2 |
+  | T13 P5 Trundlebot | forward +32.3 (ahead 136.3), yaw -7.75° | -5.1 by the camera (asked +20) | ahead 141.5 |
+  | T20 P3 Trundlebot | sideways -21.6 | +19.9 | -1.8 |
+
+  - T10 Hulk: odometry says the robot went back 21 mm, as asked (y 122.9 -> 144.0 between the turn and the next
+    move). The camera readings before (72.3) and after (132.2) don't fit that, or each other, and the next
+    phase read 113.2. Camera height was normal (46.0, 47.2). So the reading was wrong, not the move: the forward
+    reading can jump by about 20 mm, and a capped nudge acts on exactly those large readings.
+  - T13 Trundlebot: the robot really was turned about 8° (the seams are plainly slanted in the picture), on a
+    gear square after a push. The IMU had not seen it; the camera set the heading reference (-7.8°). The forward
+    reading at that yaw is doubtful, and the nudge didn't move it by the camera.
+  - Across both games with the capped nudge: sideways 7 of 7 moved 18.4-24.5 mm; forward 2 of 4.
+  - 3 readings left for the GM, all single-seam belt readings of 20.4-27.8 mm, as designed.
+- **Otherwise:** sideways checks ratio 1.05 (49, no misses); forward checks 0.95 (46, the 2 misses above). IMU
+  creep about 0, 125 recalibrations. Picture round max 4 s.
+- **Suggested next:**
+  1. Deploy the across-belt fallback (`mrrctl deploy game`) and play with it.
+  2. ~~Cap sideways readings only.~~ Built 2027-01-01 ("Sideways-only cap", above).
+  3. ~~Skip the forward nudge when the camera yaw is over 3°.~~ Built and taken back out 2027-01-01: the 6
+     forward nudges it would have skipped since 12-28 all landed.
+  4. Before the next game, check the robots: charged batteries, clean wheels, the board flat. If turns stay
+     noisy, log the battery level in `move-log.csv` (it is already read with the status) to find out.
 
 ### Game 2026-12-30 evening, board 17: first game with the capped nudge
 
